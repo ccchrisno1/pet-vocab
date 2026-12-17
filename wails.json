@@ -1,0 +1,17 @@
+{
+  "name": "pet-vocab",
+  "author": { "name": "Your Name", "email": "" },
+  "description": "桌宠单词抽查 - 定时冒出来的Q版宠物帮你科学复习单词",
+  "version": "0.1.0",
+  "outputfilename": "PetVocab",
+  "frontend:install": "",
+  "frontend:build": "",
+  "frontend:dev:watcher": "",
+  "info": {
+    "companyName": "PetVocab",
+    "productName": "PetVocab",
+    "productVersion": "0.1.0",
+    "copyright": "Copyright © 2026",
+    "comments": "桌面宠物单词抽查工具"
+  }
+}

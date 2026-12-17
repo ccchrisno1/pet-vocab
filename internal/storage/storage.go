@@ -1,0 +1,217 @@
+// Package storage 负责把单词记忆卡和词库持久化到 SQLite。
+// 使用纯 Go 的 modernc.org/sqlite 驱动，无需 CGO，交叉编译和分发都省心。
+package storage
+
+import (
+	"database/sql"
+	"time"
+
+	_ "modernc.org/sqlite"
+	"pet-vocab/internal/sm2"
+)
+
+// Store 封装数据库操作。
+type Store struct {
+	db *sql.DB
+}
+
+// WordEntry 词库条目：单词 + 可接受的标准释义（多个同义词用分隔存）。
+type WordEntry struct {
+	Word     string   `json:"word"`
+	Accepted []string `json:"accepted"` // 可接受的中文释义
+	Pos      string   `json:"pos"`      // 词性
+	Detail   string   `json:"detail"`   // 详细说明（例句/用法），答错时"看详情"用
+}
+
+// Open 打开（或创建）数据库并建表。
+func Open(path string) (*Store, error) {
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		return nil, err
+	}
+	s := &Store{db: db}
+	if err := s.migrate(); err != nil {
+		db.Close()
+		return nil, err
+	}
+	return s, nil
+}
+
+func (s *Store) migrate() error {
+	stmts := []string{
+		`CREATE TABLE IF NOT EXISTS cards (
+			word        TEXT PRIMARY KEY,
+			easiness    REAL NOT NULL,
+			interval    REAL NOT NULL,
+			repetitions INTEGER NOT NULL,
+			due_at      INTEGER NOT NULL,
+			last_review INTEGER NOT NULL,
+			lapses      INTEGER NOT NULL,
+			streak      INTEGER NOT NULL
+		)`,
+		`CREATE TABLE IF NOT EXISTS dictionary (
+			word     TEXT PRIMARY KEY,
+			accepted TEXT NOT NULL,
+			pos      TEXT NOT NULL,
+			detail   TEXT NOT NULL
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_cards_due ON cards(due_at)`,
+	}
+	for _, q := range stmts {
+		if _, err := s.db.Exec(q); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// --- 词库操作 ---
+
+// UpsertWord 新增或更新一个词库条目（用户导入生词时调用）。
+func (s *Store) UpsertWord(e WordEntry) error {
+	accepted := joinAccepted(e.Accepted)
+	_, err := s.db.Exec(
+		`INSERT INTO dictionary(word, accepted, pos, detail) VALUES(?,?,?,?)
+		 ON CONFLICT(word) DO UPDATE SET accepted=?, pos=?, detail=?`,
+		e.Word, accepted, e.Pos, e.Detail, accepted, e.Pos, e.Detail)
+	if err != nil {
+		return err
+	}
+	// 如果是新词，同时建立记忆卡
+	if !s.hasCard(e.Word) {
+		c := sm2.NewCard(e.Word)
+		return s.SaveCard(c)
+	}
+	return nil
+}
+
+// GetWord 取词库条目。
+func (s *Store) GetWord(word string) (*WordEntry, error) {
+	var accepted, pos, detail string
+	err := s.db.QueryRow(`SELECT accepted, pos, detail FROM dictionary WHERE word=?`, word).
+		Scan(&accepted, &pos, &detail)
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &WordEntry{Word: word, Accepted: splitAccepted(accepted), Pos: pos, Detail: detail}, nil
+}
+
+// --- 记忆卡操作 ---
+
+func (s *Store) hasCard(word string) bool {
+	var n int
+	s.db.QueryRow(`SELECT 1 FROM cards WHERE word=?`, word).Scan(&n)
+	return n == 1
+}
+
+// SaveCard 持久化记忆卡。
+func (s *Store) SaveCard(c *sm2.Card) error {
+	_, err := s.db.Exec(
+		`INSERT INTO cards(word,easiness,interval,repetitions,due_at,last_review,lapses,streak)
+		 VALUES(?,?,?,?,?,?,?,?)
+		 ON CONFLICT(word) DO UPDATE SET
+		   easiness=?, interval=?, repetitions=?, due_at=?, last_review=?, lapses=?, streak=?`,
+		c.Word, c.Easiness, c.Interval, c.Repetitions, c.DueAt.Unix(), c.LastReview.Unix(), c.Lapses, c.Streak,
+		c.Easiness, c.Interval, c.Repetitions, c.DueAt.Unix(), c.LastReview.Unix(), c.Lapses, c.Streak)
+	return err
+}
+
+// GetCard 取记忆卡，不存在返回 nil。
+func (s *Store) GetCard(word string) (*sm2.Card, error) {
+	c := &sm2.Card{}
+	var due, last int64
+	err := s.db.QueryRow(
+		`SELECT word,easiness,interval,repetitions,due_at,last_review,lapses,streak FROM cards WHERE word=?`, word).
+		Scan(&c.Word, &c.Easiness, &c.Interval, &c.Repetitions, &due, &last, &c.Lapses, &c.Streak)
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	c.DueAt = time.Unix(due, 0)
+	c.LastReview = time.Unix(last, 0)
+	return c, nil
+}
+
+// DueCards 返回所有已到期的记忆卡（到点该抽查的），按到期时间排序。
+func (s *Store) DueCards() ([]*sm2.Card, error) {
+	now := time.Now().Unix()
+	rows, err := s.db.Query(
+		`SELECT word,easiness,interval,repetitions,due_at,last_review,lapses,streak 
+		 FROM cards WHERE due_at<=? ORDER BY due_at ASC LIMIT 50`, now)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []*sm2.Card
+	for rows.Next() {
+		c := &sm2.Card{}
+		var due, last int64
+		if err := rows.Scan(&c.Word, &c.Easiness, &c.Interval, &c.Repetitions, &due, &last, &c.Lapses, &c.Streak); err != nil {
+			return nil, err
+		}
+		c.DueAt = time.Unix(due, 0)
+		c.LastReview = time.Unix(last, 0)
+		out = append(out, c)
+	}
+	return out, nil
+}
+
+// Stats 返回学习统计（给前端展示）。
+type Stats struct {
+	TotalWords int `json:"totalWords"`
+	DueWords   int `json:"dueWords"`
+	Mastered   int `json:"mastered"` // 牢固度>=80
+}
+
+// GetStats 统计学习情况。
+func (s *Store) GetStats() (Stats, error) {
+	var st Stats
+	s.db.QueryRow(`SELECT COUNT(*) FROM cards`).Scan(&st.TotalWords)
+	now := time.Now().Unix()
+	s.db.QueryRow(`SELECT COUNT(*) FROM cards WHERE due_at<=?`, now).Scan(&st.DueWords)
+	// 牢固度用 repetitions 近似：连续答对>=5 视为基本掌握
+	s.db.QueryRow(`SELECT COUNT(*) FROM cards WHERE repetitions>=5`).Scan(&st.Mastered)
+	return st, nil
+}
+
+func (s *Store) Close() error { return s.db.Close() }
+
+// --- 内部工具：accepted 列表与字符串的互转（用 | 分隔存储）---
+
+func joinAccepted(a []string) string {
+	out := ""
+	for i, s := range a {
+		if i > 0 {
+			out += "|"
+		}
+		out += s
+	}
+	return out
+}
+
+func splitAccepted(s string) []string {
+	if s == "" {
+		return []string{}
+	}
+	parts := []string{}
+	cur := ""
+	for _, r := range s {
+		if r == '|' {
+			if cur != "" {
+				parts = append(parts, cur)
+				cur = ""
+			}
+		} else {
+			cur += string(r)
+		}
+	}
+	if cur != "" {
+		parts = append(parts, cur)
+	}
+	return parts
+}

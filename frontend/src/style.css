@@ -1,0 +1,209 @@
+/* ===== 全局：透明 ===== */
+* { margin: 0; padding: 0; box-sizing: border-box; }
+html, body {
+  background: transparent;      /* 关键：整个窗口透明 */
+  overflow: hidden;
+  user-select: none;
+  font-family: "PingFang SC", "Microsoft YaHei", "WenQuanYi Micro Hei", sans-serif;
+}
+.hidden { display: none !important; }
+
+#app {
+  width: 320px;
+  height: 400px;
+  position: relative;
+}
+
+/* ===== 桌宠本体 ===== */
+.pet {
+  position: absolute;
+  left: 50%;
+  bottom: 24px;
+  transform: translateX(-50%);
+  cursor: grab;
+  transition: bottom 0.4s cubic-bezier(.34,1.56,.64,1);
+}
+.pet:active { cursor: grabbing; }
+
+.pet__body {
+  width: 88px;
+  height: 88px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 64px;
+  /* 闲置呼吸动画 */
+  animation: breathe 3s ease-in-out infinite;
+}
+.pet__face { line-height: 1; }
+
+@keyframes breathe {
+  0%, 100% { transform: translateY(0) scale(1); }
+  50%      { transform: translateY(-4px) scale(1.03); }
+}
+
+/* 到点：宠物"跳出来"的兴奋态 */
+.pet--excited .pet__body {
+  animation: hop 0.5s ease-in-out 3;
+}
+@keyframes hop {
+  0%, 100% { transform: translateY(0); }
+  50%      { transform: translateY(-16px) scale(1.08); }
+}
+
+/* 答对：开心 */
+.pet--happy .pet__body { animation: happy 0.6s ease-in-out 2; }
+@keyframes happy {
+  0%,100% { transform: translateY(0) rotate(0); }
+  30%     { transform: translateY(-10px) rotate(-6deg); }
+  70%     { transform: translateY(-10px) rotate(6deg); }
+}
+
+/* 答错：歪头 */
+.pet--sad .pet__body { animation: tilt 0.7s ease-in-out 2; }
+@keyframes tilt {
+  0%,100% { transform: rotate(0); }
+  50%     { transform: rotate(-14deg) translateY(2px); }
+}
+
+/* 睡觉态 */
+.pet--sleep .pet__body { animation: breathe 5s ease-in-out infinite; filter: grayscale(0.3) brightness(0.9); }
+
+/* ===== 情感表情（竖大拇指等）===== */
+.emote {
+  position: absolute;
+  top: -10px;
+  right: -6px;
+  font-size: 30px;
+  animation: pop 0.5s cubic-bezier(.34,1.56,.64,1);
+}
+@keyframes pop {
+  0%   { transform: scale(0) rotate(-20deg); opacity: 0; }
+  60%  { transform: scale(1.3) rotate(10deg); opacity: 1; }
+  100% { transform: scale(1) rotate(0); opacity: 1; }
+}
+
+/* ===== 对话气泡 ===== */
+.speech {
+  position: absolute;
+  top: -34px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: rgba(255,255,255,0.95);
+  color: #444;
+  font-size: 12px;
+  padding: 5px 10px;
+  border-radius: 12px;
+  white-space: nowrap;
+  box-shadow: 0 2px 8px rgba(0,0,0,0.12);
+  animation: pop 0.3s ease;
+}
+
+/* ===== 测验卡 ===== */
+.quiz-card {
+  position: absolute;
+  left: 50%;
+  top: 20px;
+  transform: translateX(-50%);
+  width: 260px;
+  background: rgba(255,255,255,0.96);
+  border-radius: 16px;
+  padding: 14px;
+  box-shadow: 0 6px 24px rgba(0,0,0,0.15);
+  backdrop-filter: blur(6px);
+  animation: cardIn 0.4s cubic-bezier(.34,1.56,.64,1);
+}
+@keyframes cardIn {
+  0%   { transform: translateX(-50%) translateY(-12px) scale(0.9); opacity: 0; }
+  100% { transform: translateX(-50%) translateY(0) scale(1); opacity: 1; }
+}
+
+.quiz-card__head { display: flex; align-items: baseline; gap: 8px; margin-bottom: 10px; }
+.quiz-card__word { font-size: 22px; font-weight: 700; color: #2c3e50; }
+.quiz-card__pos  { font-size: 12px; color: #95a5a6; }
+
+.quiz-card__input {
+  width: 100%;
+  padding: 8px 10px;
+  border: 2px solid #e0e6ed;
+  border-radius: 10px;
+  font-size: 14px;
+  outline: none;
+  transition: border-color 0.2s;
+}
+.quiz-card__input:focus { border-color: #5dade2; }
+.quiz-card__input.shake { animation: shake 0.4s; border-color: #e74c3c; }
+@keyframes shake {
+  0%,100% { transform: translateX(0); }
+  25% { transform: translateX(-5px); }
+  75% { transform: translateX(5px); }
+}
+
+.quiz-card__actions { display: flex; gap: 8px; margin-top: 10px; }
+
+.btn {
+  border: none;
+  border-radius: 8px;
+  padding: 7px 12px;
+  font-size: 13px;
+  cursor: pointer;
+  transition: all 0.15s;
+}
+.btn--primary { background: #5dade2; color: #fff; flex: 1; }
+.btn--primary:hover { background: #3498db; }
+.btn--ghost { background: #eef2f5; color: #7f8c8d; }
+.btn--ghost:hover { background: #e0e6ed; }
+.btn--tiny { background: #f39c12; color: #fff; padding: 4px 8px; font-size: 12px; }
+
+.detail-prompt {
+  margin-top: 10px;
+  font-size: 12px;
+  color: #7f8c8d;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.detail-box {
+  margin-top: 8px;
+  padding: 8px;
+  background: #fef9e7;
+  border-radius: 8px;
+  font-size: 12px;
+  color: #7d6608;
+  line-height: 1.5;
+  max-height: 100px;
+  overflow-y: auto;
+}
+
+/* ===== 设置面板 ===== */
+.settings {
+  position: absolute;
+  left: 50%;
+  top: 10px;
+  transform: translateX(-50%);
+  width: 280px;
+  background: rgba(255,255,255,0.97);
+  border-radius: 14px;
+  padding: 14px;
+  box-shadow: 0 6px 24px rgba(0,0,0,0.18);
+  font-size: 13px;
+}
+.settings h3 { font-size: 15px; margin-bottom: 10px; color: #2c3e50; }
+.settings label {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 8px;
+  color: #555;
+}
+.settings input[type=number] { width: 60px; padding: 3px 6px; border: 1px solid #ddd; border-radius: 5px; }
+.settings__stats {
+  background: #eef7ff;
+  border-radius: 8px;
+  padding: 8px;
+  margin: 8px 0;
+  color: #2c6a9c;
+  font-size: 12px;
+  line-height: 1.6;
+}
+.settings__actions { display: flex; gap: 8px; }
