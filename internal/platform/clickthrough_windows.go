@@ -10,36 +10,51 @@ import (
 )
 
 var (
-	user32          = syscall.NewLazyDLL("user32.dll")
-	procFindWindowW = user32.NewProc("FindWindowW")
-	// 64 位用 Get/SetWindowLongPtrW；32 位系统实际是 Get/SetWindowLongW，
-	// 但桌面端基本都是 64 位，这里按 64 位处理。
+	user32                = syscall.NewLazyDLL("user32.dll")
+	procFindWindowW       = user32.NewProc("FindWindowW")
 	procGetWindowLongPtrW = user32.NewProc("GetWindowLongPtrW")
 	procSetWindowLongPtrW = user32.NewProc("SetWindowLongPtrW")
+	procCallWindowProcW   = user32.NewProc("CallWindowProcW")
+	procDefWindowProcW    = user32.NewProc("DefWindowProcW")
 	procGetWindowRect     = user32.NewProc("GetWindowRect")
-	procSetWindowPos      = user32.NewProc("SetWindowPos")
 	procGetDpiForWindow   = user32.NewProc("GetDpiForWindow")
+	procLoadCursorW       = user32.NewProc("LoadCursorW")
+	procSetCursor         = user32.NewProc("SetCursor")
 	procGetCursorPos      = user32.NewProc("GetCursorPos")
-	procGetAsyncKeyState  = user32.NewProc("GetAsyncKeyState")
 	procClientToScreen    = user32.NewProc("ClientToScreen")
+	procGetAsyncKeyState  = user32.NewProc("GetAsyncKeyState")
+	procSetWindowPos      = user32.NewProc("SetWindowPos")
 )
 
-const dpiBase = 96.0 // Windows 标准 DPI 基准
+const dpiBase = 96.0
 
 const (
-	wsExTransparent = 0x00000020 // WS_EX_TRANSPARENT：鼠标事件穿透到下层窗口
-	wsExLayered     = 0x00080000 // WS_EX_LAYERED：分层窗口（透明窗口通常需要）
+	wsExTransparent = 0x00000020 // WS_EX_TRANSPARENT：整窗鼠标穿透（跨进程穿透的唯一可靠手段）
+	wsExLayered     = 0x00080000 // WS_EX_LAYERED：分层窗口
+
+	gwlWndProc = -4 // GWLP_WNDPROC
+	gwlExStyle = -20
+
+	wmNCHitTest = 0x0084
+	wmSetCursor = 0x0020
+
+	htCaption = 2 // 命中宠物 → 让系统按“标题栏”处理：吞掉点击(不进WebView)+显示小手
+
+	idcHand = 32649 // IDC_HAND 小手光标
 
 	vkLButton = 0x01 // 鼠标左键虚拟键码
 
+	// SetWindowPos flags
 	swpNoSize     = 0x0001
-	swpNoMove     = 0x0002
-	swpNoZOrder   = 0x0004
-	swpNoActivate = 0x0010 // 移动时不抢焦点
-	swpShowWindow = 0x0040
+	swpNoActivate = 0x0010
+	hwndTopmost   = ^uintptr(0) // -1 → HWND_TOPMOST
+
+	tapMoveSlop = 4 // 按下到松开位移小于该值才算“点击”（否则算拖动）
+
+	interactPollMs = 16 // 交互轮询间隔（毫秒）：拖动要流畅，16ms≈60fps
 )
 
-// Rect 是窗口客户区坐标下的矩形（前端上报宠物包围盒用）。
+// Rect 矩形（坐标含义看上下文：客户区 or 屏幕）。
 type Rect struct {
 	Left   int32
 	Top    int32
@@ -47,36 +62,28 @@ type Rect struct {
 	Bottom int32
 }
 
-// point 是屏幕/客户区坐标点。
 type point struct {
 	X int32
 	Y int32
 }
 
-// gwlExStylePtr 返回 GWL_EXSTYLE 索引（-20）的 uintptr 形态。
-// 注意：不能直接写 uintptr(-20)，因为「负的无类型常量转 uintptr」会在编译期报
-// “constant -20 overflows uintptr”。先用 int32 变量承载，再转 uintptr 即可绕过。
-func gwlExStylePtr() uintptr {
-	n := int32(-20) // 变量，非编译期常量
-	return uintptr(n)
-}
+// uintPtrFromInt32 把（可能为负的）int32 安全转成 uintptr。
+// 不能直接 uintptr(-20)：负的无类型常量转无符号会在编译期 overflows。
+func uintPtrFromInt32(v int32) uintptr { return uintptr(v) }
 
-// findWindowByTitle 按窗口标题查找 HWND（Wails 窗口标题即 wails.json / options.Title）。
 func findWindowByTitle(title string) uintptr {
 	t, err := syscall.UTF16PtrFromString(title)
 	if err != nil {
+		logf("findWindowByTitle: UTF16PtrFromString 失败: %v", err)
 		return 0
 	}
 	h, _, _ := procFindWindowW.Call(0, uintptr(unsafe.Pointer(t)))
+	logf("findWindowByTitle(%q) = 0x%X", title, uintptr(h))
 	return h
 }
 
-// MainWindowHandle 返回主窗口 HWND（供外部开启命中测试用）。
-func MainWindowHandle() uintptr {
-	return findWindowByTitle("PetVocab")
-}
+func MainWindowHandle() uintptr { return findWindowByTitle("PetVocab") }
 
-// GetDPIScale 返回窗口的 DPI 缩放系数（96=1.0, 144=1.5, 192=2.0 ...）。
 func GetDPIScale(hwnd uintptr) float64 {
 	if hwnd == 0 {
 		return 1
@@ -88,197 +95,291 @@ func GetDPIScale(hwnd uintptr) float64 {
 	return float64(dpi) / dpiBase
 }
 
-// ==================== 整窗穿透（干净透明，不动渲染） ====================
-// 说明：Wails 无边框透明窗口用的是「无重定向位图 + DirectComposition」合成，
-// 不是普通分层窗口。历史上我们试过“子类化 WNDPROC + WM_NCHITTEST + SWP_FRAMECHANGED”
-// 做像素级命中测试，结果会破坏 DirectComposition 合成表面 → 客户区变纯黑。
-// 因此这里改为：窗口始终保持 LAYERED|TRANSPARENT（已验证干净透明），
-// 宠物点击/拖动改由「全局光标轮询」识别（见下方），完全不碰窗口渲染。
-
-// SetClickThrough 设置「当前进程主窗口」是否整窗鼠标穿透。
-// enabled=true  → 整窗穿透（闲置态，透明区不挡鼠标）
-// enabled=false → 恢复正常，窗口可接收点击（弹测验卡/设置面板时必须关掉）
-func SetClickThrough(enabled bool) {
-	SetClickThroughByTitle("PetVocab", enabled)
-}
-
-// SetClickThroughByTitle 按标题找窗口再设置穿透。
-func SetClickThroughByTitle(title string, enabled bool) {
-	hwnd := findWindowByTitle(title)
-	if hwnd == 0 {
-		return
-	}
-	idx := gwlExStylePtr()
-	exStyle, _, _ := procGetWindowLongPtrW.Call(hwnd, idx)
-	if enabled {
-		procSetWindowLongPtrW.Call(hwnd, idx, exStyle|(wsExLayered|wsExTransparent))
-	} else {
-		procSetWindowLongPtrW.Call(hwnd, idx, exStyle&^uintptr(wsExTransparent))
-	}
-}
-
-// ==================== 宠物点击/拖动：全局光标轮询 ====================
-// 不子类化、不命中测试、不改窗口样式，因此不会破坏透明渲染。
-// 每 ~15ms 读一次全局光标位置 + 左键状态，判断鼠标是否落在宠物矩形内，
-// 据此识别「点一下（摸头）」和「按住拖动」，拖动用 SetWindowPos 移动窗口。
+// ==================== 悬停切换穿透 + 轮询拖动 ====================
+//
+// 架构（吸取前几版教训）：
+//   - 跨进程穿透到桌面，唯一可靠手段是 WS_EX_LAYERED | WS_EX_TRANSPARENT。
+//   - 但 WS_EX_TRANSPARENT 一开，窗口收不到任何鼠标消息，WM_NCHITTEST 根本不触发
+//     （日志实证：整段运行没有一条 WM_NCHITTEST），所以“靠 HTCAPTION+DefWindowProc
+//     让系统拖窗口”在穿透窗口上永远不工作。
+//   - => 拖动/点击判定全部放进已在运行的后台轮询里自己做：
+//        按下左键+移动超过阈值 → SetWindowPos 移动窗口（拖动）
+//        按下+松开几乎没动     → 触发摸头回调（点击）
+//      轮询已经能准确判断“鼠标在不在宠物上”（日志实证 over 判定正确），拖动复用它。
+//   - 子类化窗口过程只干两件事：WM_NCHITTEST 返回 HTCAPTION（吞掉点击不进 WebView +
+//     触发小手光标），WM_NCLBUTTONDOWN 拦下并 return 0（抑制系统模态拖动，改由轮询拖）。
+//
+// ⚠️ 不碰 SetWindowPos(SWP_FRAMECHANGED)、不改渲染，避免触发 Wails DirectComposition 纯黑客户区。
 
 var (
-	hitMu        sync.Mutex
-	hitMode      bool // 是否处于“闲置可交互宠物”模式（弹卡/设置时为 false）
-	petRect      Rect
-	petRectValid bool
-	clickCb      func()
+	hitMu      sync.Mutex
+	origProc   uintptr
+	subclassed bool
+	petRect    Rect
+	rectValid  bool
+	clickCb    func()
+	activeHwnd uintptr
 
-	pollMu      sync.Mutex
-	pollRunning bool
-	pollStop    chan struct{}
+	lastTransparent bool // 上一次穿透状态，去重避免重复 SetWindowLong
+	interactStop    chan struct{}
+	interactRunning bool
+
+	// 拖动/点击状态（仅在轮询 goroutine 内读写，无需加锁）
+	pressArmed   bool
+	dragActive   bool
+	pressStart   point
+	dragLastCur  point
+	logTickN     int
 )
 
-// EnableHitTest 开启“宠物可点可拖”模式（闲置态）。
-// 实现上：确保整窗穿透开启（干净透明），并启动全局光标轮询来识别点击/拖动。
-// onClick 是摸头回调；onDrag 预留（当前拖动由轮询里的 SetWindowPos 完成）。
-func EnableHitTest(hwnd uintptr, onClick func(), onDrag func()) {
+// EnableHitTest 开启“宠物可点可拖 + 透明区跨进程穿透 + 小手光标”模式（闲置态）。
+func EnableHitTest(hwnd uintptr, onClick func(), _ /*onDrag 预留*/ func()) {
+	logf("=== EnableHitTest 调用, 传入 hwnd=0x%X ===", hwnd)
 	hitMu.Lock()
 	clickCb = onClick
 	hitMu.Unlock()
 
-	// 闲置态需要整窗穿透：透明区不挡鼠标，渲染也干净
-	SetClickThroughByTitle("PetVocab", true)
+	if hwnd == 0 {
+		hwnd = MainWindowHandle()
+	}
+	if hwnd == 0 {
+		logf("EnableHitTest: ❌ hwnd=0，找不到窗口，直接返回（穿透/点击都不会工作）")
+		return
+	}
 
 	hitMu.Lock()
-	hitMode = true
+	activeHwnd = hwnd
 	hitMu.Unlock()
 
-	startPoll(hwnd)
+	// 分层窗口是透明渲染前提，保证开着；初始进入“穿透”态（鼠标不在宠物上）。
+	ex, _, _ := procGetWindowLongPtrW.Call(hwnd, uintPtrFromInt32(gwlExStyle))
+	logf("EnableHitTest: 当前扩展样式 ex=0x%X", uintptr(ex))
+	ex |= uintptr(wsExLayered)
+	ex |= uintptr(wsExTransparent)
+	procSetWindowLongPtrW.Call(hwnd, uintPtrFromInt32(gwlExStyle), ex)
+	lastTransparent = true
+
+	// 只子类化一次（只为小手光标 + 吞点击 + 抑制系统模态拖动）
+	hitMu.Lock()
+	already := subclassed
+	hitMu.Unlock()
+	if !already {
+		cb := syscall.NewCallback(petWndProc)
+		r, _, _ := procSetWindowLongPtrW.Call(hwnd, uintPtrFromInt32(gwlWndProc), cb)
+		logf("EnableHitTest: 子类化窗口过程，原 WNDPROC=0x%X（新回调=0x%X）", uintptr(r), cb)
+		hitMu.Lock()
+		origProc = uintptr(r)
+		subclassed = true
+		hitMu.Unlock()
+	} else {
+		logf("EnableHitTest: 已子类化过，跳过")
+	}
+
+	startInteractWatcher(hwnd)
+	logf("EnableHitTest: 完成，日志文件路径=%s", LogPath())
 }
 
-// DisableHitTest 关闭“宠物可点可拖”模式（弹卡/设置时调用）。
+// DisableHitTest 关闭命中测试，恢复整窗可交互（弹测验卡/设置时调用）。
 func DisableHitTest() {
+	logf("=== DisableHitTest 调用 ===")
+	stopInteractWatcher()
+
+	hwnd := MainWindowHandle()
 	hitMu.Lock()
-	hitMode = false
-	petRectValid = false
+	op := origProc
+	sc := subclassed
+	subclassed = false
+	origProc = 0
+	rectValid = false
+	activeHwnd = 0
+	pressArmed = false
+	dragActive = false
 	hitMu.Unlock()
-	stopPoll()
+
+	if hwnd != 0 {
+		if sc && op != 0 {
+			procSetWindowLongPtrW.Call(hwnd, uintPtrFromInt32(gwlWndProc), op)
+			logf("DisableHitTest: 已恢复原 WNDPROC=0x%X", op)
+		}
+		// 弹卡/设置：整窗可交互（关穿透），输入框按钮才可点
+		ex, _, _ := procGetWindowLongPtrW.Call(hwnd, uintPtrFromInt32(gwlExStyle))
+		ex &^= uintptr(wsExTransparent)
+		procSetWindowLongPtrW.Call(hwnd, uintPtrFromInt32(gwlExStyle), ex)
+		lastTransparent = false
+		logf("DisableHitTest: 关穿透，整窗可交互")
+	}
 }
 
 // UpdatePetRect 前端实时上报宠物在窗口客户区的位置矩形（物理像素，已乘 DPI）。
 func UpdatePetRect(r Rect) {
 	hitMu.Lock()
 	petRect = r
-	petRectValid = true
+	rectValid = true
 	hitMu.Unlock()
+	logf("UpdatePetRect: 宠物矩形 L=%d T=%d R=%d B=%d (宽%d 高%d)", r.Left, r.Top, r.Right, r.Bottom, r.Right-r.Left, r.Bottom-r.Top)
 }
 
-func startPoll(hwnd uintptr) {
-	pollMu.Lock()
-	if pollRunning {
-		pollMu.Unlock()
+// petRectScreen 把前端上报的“客户区坐标”宠物矩形，换算成“屏幕坐标”矩形。
+func petRectScreen(hwnd uintptr) (Rect, bool) {
+	hitMu.Lock()
+	valid := rectValid
+	pr := petRect
+	hitMu.Unlock()
+	if !valid {
+		return Rect{}, false
+	}
+	origin := point{}
+	procClientToScreen.Call(hwnd, uintptr(unsafe.Pointer(&origin)))
+	return Rect{
+		Left:   pr.Left + origin.X,
+		Top:    pr.Top + origin.Y,
+		Right:  pr.Right + origin.X,
+		Bottom: pr.Bottom + origin.Y,
+	}, true
+}
+
+// inPetScreen 用屏幕坐标判断是否落在宠物矩形内（含 6px 容差）。
+func inPetScreen(sx, sy int32, pr Rect) bool {
+	const pad int32 = 6
+	return sx >= pr.Left-pad && sx <= pr.Right+pad && sy >= pr.Top-pad && sy <= pr.Bottom+pad
+}
+
+// setTransparent 切换整窗鼠标穿透开关（只在状态变化时才真正调用 SetWindowLongPtr）。
+func setTransparent(hwnd uintptr, transparent bool) {
+	if hwnd == 0 || transparent == lastTransparent {
 		return
 	}
-	pollRunning = true
-	pollStop = make(chan struct{})
-	stopCh := pollStop
-	pollMu.Unlock()
-
-	go pollLoop(hwnd, stopCh)
-}
-
-func stopPoll() {
-	pollMu.Lock()
-	ch := pollStop
-	pollRunning = false
-	pollMu.Unlock()
-	if ch != nil {
-		close(ch)
+	ex, _, _ := procGetWindowLongPtrW.Call(hwnd, uintPtrFromInt32(gwlExStyle))
+	if transparent {
+		ex |= uintptr(wsExLayered | wsExTransparent)
+	} else {
+		ex &^= uintptr(wsExTransparent)
 	}
+	procSetWindowLongPtrW.Call(hwnd, uintPtrFromInt32(gwlExStyle), ex)
+	logf("setTransparent: 穿透 %v → ex=0x%X", transparent, uintptr(ex))
+	lastTransparent = transparent
 }
 
-func pollLoop(hwnd uintptr, stop <-chan struct{}) {
-	ticker := time.NewTicker(15 * time.Millisecond)
-	defer ticker.Stop()
+// leftButtonDown 读左键当前是否按下（高位 0x8000）。
+func leftButtonDown() bool {
+	r, _, _ := procGetAsyncKeyState.Call(uintptr(vkLButton))
+	return (r & 0x8000) != 0
+}
 
-	var (
-		pressInside bool
-		moved       bool
-		dragging    bool
-		downScreenX int32
-		downScreenY int32
-		downWinX    int32
-		downWinY    int32
-	)
+// moveWindowTo 用 SetWindowPos 移动窗口到指定屏幕坐标（不改尺寸、不抢焦点、保持置顶）。
+func moveWindowTo(hwnd uintptr, x, y int32) {
+	procSetWindowPos.Call(hwnd, hwndTopmost, uintptr(x), uintptr(y), 0, 0, swpNoSize|swpNoActivate)
+}
 
-	for {
-		select {
-		case <-stop:
-			return
-		case <-ticker.C:
-			hitMu.Lock()
-			active := hitMode
-			valid := petRectValid
-			pr := petRect
-			hitMu.Unlock()
+// startInteractWatcher 启动交互轮询：
+//   - 透明区切换：鼠标在宠物上→关穿透，离开→开穿透
+//   - 拖动：按下左键+移动超过阈值→SetWindowPos 移动窗口
+//   - 点击：按下+松开几乎没动→触发摸头回调
+func startInteractWatcher(hwnd uintptr) {
+	hitMu.Lock()
+	if interactRunning {
+		hitMu.Unlock()
+		logf("startInteractWatcher: 已在运行，跳过")
+		return
+	}
+	interactRunning = true
+	interactStop = make(chan struct{})
+	stop := interactStop
+	pressArmed = false
+	dragActive = false
+	logTickN = 0
+	hitMu.Unlock()
+	logf("startInteractWatcher: 启动轮询 (间隔 %dms, hwnd=0x%X)", interactPollMs, hwnd)
 
-			if !active || hwnd == 0 {
-				pressInside, moved, dragging = false, false, false
-				continue
+	go func() {
+		ticker := time.NewTicker(time.Duration(interactPollMs) * time.Millisecond)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-stop:
+				logf("interactWatcher: 轮询已停止")
+				return
+			case <-ticker.C:
+				tickInteract(hwnd)
 			}
+		}
+	}()
+}
 
-			// 全局光标位置
-			var cp point
-			procGetCursorPos.Call(uintptr(unsafe.Pointer(&cp)))
+func tickInteract(hwnd uintptr) {
+	var cp point
+	procGetCursorPos.Call(uintptr(unsafe.Pointer(&cp)))
+	prs, ok := petRectScreen(hwnd)
+	over := ok && inPetScreen(cp.X, cp.Y, prs)
+	down := leftButtonDown()
 
-			// 左键是否按下（GetAsyncKeyState 高位=当前按下）
-			ks, _, _ := procGetAsyncKeyState.Call(vkLButton)
-			down := (ks & 0x8000) != 0
-
-			// 客户区(0,0) 的屏幕坐标 → 宠物屏幕矩形
-			var origin point
-			procClientToScreen.Call(hwnd, uintptr(unsafe.Pointer(&origin)))
-			inside := false
-			if valid {
-				const pad int32 = 6
-				inside = cp.X >= origin.X+pr.Left-pad && cp.X <= origin.X+pr.Right+pad &&
-					cp.Y >= origin.Y+pr.Top-pad && cp.Y <= origin.Y+pr.Bottom+pad
+	// ---- 拖动 / 点击状态机 ----
+	if down {
+		if !pressArmed {
+			// 刚按下（且在宠物上）→ 武装一次按下
+			if over {
+				pressArmed = true
+				dragActive = false
+				pressStart = cp
+				dragLastCur = cp
 			}
-
-			if down {
-				if !pressInside && inside {
-					// 按下沿：落在宠物上
-					pressInside = true
-					moved = false
-					dragging = false
-					downScreenX, downScreenY = cp.X, cp.Y
-					var wr Rect
-					procGetWindowRect.Call(hwnd, uintptr(unsafe.Pointer(&wr)))
-					downWinX, downWinY = wr.Left, wr.Top
-				} else if pressInside {
-					dx := cp.X - downScreenX
-					dy := cp.Y - downScreenY
-					if !moved && (abs32(dx) > 3 || abs32(dy) > 3) {
-						moved = true
-						dragging = true
-					}
-					if dragging {
-						procSetWindowPos.Call(hwnd, 0,
-							uintptr(downWinX+dx), uintptr(downWinY+dy),
-							0, 0, swpNoSize|swpNoZOrder|swpNoActivate)
-					}
+		} else {
+			// 已武装：判断是否跨过拖动阈值
+			if !dragActive {
+				dx := cp.X - pressStart.X
+				dy := cp.Y - pressStart.Y
+				if abs32(dx) > tapMoveSlop || abs32(dy) > tapMoveSlop {
+					dragActive = true
+					setTransparent(hwnd, false) // 拖动中确保不穿透
+					logf("拖动开始: 位移超阈值 %d,%d", dx, dy)
 				}
-			} else if pressInside {
-				// 松开沿
-				if !moved {
+			}
+			if dragActive {
+				var wr Rect
+				procGetWindowRect.Call(hwnd, uintptr(unsafe.Pointer(&wr)))
+				mx := cp.X - dragLastCur.X
+				my := cp.Y - dragLastCur.Y
+				moveWindowTo(hwnd, wr.Left+mx, wr.Top+my)
+				dragLastCur = cp
+			}
+		}
+	} else {
+		// 松开
+		if pressArmed {
+			if dragActive {
+				logf("拖动结束")
+			} else {
+				// 位移太小 → 点击（摸头）
+				dx := cp.X - pressStart.X
+				dy := cp.Y - pressStart.Y
+				if abs32(dx) <= tapMoveSlop && abs32(dy) <= tapMoveSlop {
 					hitMu.Lock()
 					cb := clickCb
 					hitMu.Unlock()
 					if cb != nil {
+						logf("判定为点击(摸头)，触发回调")
 						cb()
 					}
 				}
-				pressInside = false
-				moved = false
-				dragging = false
 			}
 		}
+		pressArmed = false
+		dragActive = false
+	}
+
+	// ---- 透明区切换（拖动中不切，避免打断）----
+	if !dragActive {
+		setTransparent(hwnd, !over)
+	}
+
+	// 前 25 次 tick 详细打印，便于观察；之后只在状态变化时由 setTransparent 打印
+	if logTickN < 25 {
+		var wr Rect
+		procGetWindowRect.Call(hwnd, uintptr(unsafe.Pointer(&wr)))
+		logf("tick#%d: 光标=%d,%d 窗口=L%d T%d R%d B%d 宠物屏幕=L%d T%d R%d B%d over=%v down=%v pressArmed=%v drag=%v 穿透=%v",
+			logTickN, cp.X, cp.Y, wr.Left, wr.Top, wr.Right, wr.Bottom,
+			prs.Left, prs.Top, prs.Right, prs.Bottom, over, down, pressArmed, dragActive, lastTransparent)
+		logTickN++
 	}
 }
 
@@ -287,4 +388,82 @@ func abs32(v int32) int32 {
 		return -v
 	}
 	return v
+}
+
+func stopInteractWatcher() {
+	hitMu.Lock()
+	stop := interactStop
+	interactRunning = false
+	interactStop = nil
+	hitMu.Unlock()
+	if stop != nil {
+		close(stop)
+	}
+}
+
+func petWndProc(hwnd uintptr, msg uint32, wparam, lparam uintptr) uintptr {
+	switch msg {
+	case wmNCHitTest:
+		// lparam = 屏幕坐标。宠物区返回 HTCAPTION：点击被当“非客户区”处理，
+		// 不会进 WebView（避免和轮询点击重复），并顺势触发小手光标。
+		// 注意：不靠它驱动拖动（穿透窗口上这条消息常常根本不来），拖动由轮询负责。
+		x := int32(int16(lparam & 0xFFFF))
+		y := int32(int16((lparam >> 16) & 0xFFFF))
+		prs, ok := petRectScreen(hwnd)
+		if ok && inPetScreen(x, y, prs) {
+			return uintptr(htCaption)
+		}
+		return uintPtrFromInt32(-1) // HTTRANSPARENT
+
+	case wmSetCursor:
+		// lparam 低字 = 命中码；宠物区(HTCAPTION)显示小手
+		ht := int32(lparam & 0xFFFF)
+		if ht == htCaption {
+			hc, _, _ := procLoadCursorW.Call(0, uintptr(idcHand))
+			procSetCursor.Call(hc)
+			return 1
+		}
+
+	case 0x00A1: // WM_NCLBUTTONDOWN
+		// 命中宠物(HTCAPTION)时：拦下并 return 0，抑制系统进入“模态拖动循环”，
+		// 改由轮询自己移动窗口（系统模态循环与穿透样式切换会打架，日志已证实拖不动）。
+		if int32(wparam) == htCaption {
+			return 0
+		}
+	}
+
+	hitMu.Lock()
+	op := origProc
+	hitMu.Unlock()
+	if op != 0 {
+		r, _, _ := procCallWindowProcW.Call(op, hwnd, uintptr(msg), wparam, lparam)
+		return r
+	}
+	r, _, _ := procDefWindowProcW.Call(hwnd, uintptr(msg), wparam, lparam)
+	return r
+}
+
+// ==================== 兼容旧调用 ====================
+
+// SetClickThrough 兼容旧接口。
+// enable=true  → 闲置：命中测试模式（宠物可点可拖+小手，透明区穿透）
+// enable=false → 弹卡/设置：整窗可交互
+func SetClickThrough(enabled bool) {
+	logf("SetClickThrough(%v) 兼容接口调用", enabled)
+	if enabled {
+		EnableHitTest(MainWindowHandle(), nil, nil)
+	} else {
+		DisableHitTest()
+	}
+}
+
+// SetClickThroughByTitle 兼容旧接口（按标题）。
+func SetClickThroughByTitle(title string, enabled bool) {
+	logf("SetClickThroughByTitle(%q, %v)", title, enabled)
+	hwnd := findWindowByTitle(title)
+	if enabled {
+		EnableHitTest(hwnd, nil, nil)
+	} else {
+		DisableHitTest()
+	}
 }
