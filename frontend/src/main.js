@@ -127,13 +127,41 @@ btnDetail.addEventListener('click', () => {
 });
 
 // ===== 宠物点击：摸头互动 =====
-pet.addEventListener('click', () => {
+// 注意：闲置态用的是「区域命中测试」（Go 侧 WM_NCHITTEST），鼠标在宠物身上时
+// 窗口返回 HTCAPTION，松开左键由 Go 回调并推送 pet:tapped 事件过来。
+// 因此这里不再用 DOM click（整窗穿透/命中测试下 DOM 收不到 click），改听事件。
+function doPetTapped() {
   if (!quizCard.classList.contains('hidden')) return; // 答题中不被摸头打断
   showEmote('❤️', 1000);
   showSpeech('喵~', 1200);
   setPetState('happy');
   setTimeout(() => setPetState('idle'), 1200);
-});
+}
+EventsOn && EventsOn('pet:tapped', doPetTapped);
+
+// 兜底：若以后关掉命中测试、窗口可交互时，DOM click 也能摸头（不冲突）
+pet.addEventListener('click', doPetTapped);
+
+// ===== 实时上报宠物矩形给 Go（命中测试热区）=====
+// 呼吸/跳动动画会让宠物位置变化，所以定时上报；窗口 resize 也刷新一次。
+function reportPetRect() {
+  if (!backend || !backend.UpdatePetRect) return;
+  // 用宠物本体（emoji 那层）的包围盒作为可点热区；找不到就退回整个 .pet
+  const el = document.querySelector('.pet__face') || document.querySelector('.pet__body') || pet;
+  if (!el) return;
+  const r = el.getBoundingClientRect();
+  // getBoundingClientRect 是相对视口（=窗口客户区），正是命中测试需要的坐标
+  backend.UpdatePetRect(
+    Math.round(r.left), Math.round(r.top),
+    Math.round(r.width), Math.round(r.height),
+  );
+}
+setInterval(reportPetRect, 150);   // 150ms 一次，覆盖呼吸动画位移
+window.addEventListener('resize', reportPetRect);
+// 首帧 + 短暂延时各报一次，确保命中测试尽早拿到有效矩形
+reportPetRect();
+setTimeout(reportPetRect, 300);
+setTimeout(reportPetRect, 1000);
 
 // ===== 设置面板（右键宠物打开）=====
 pet.addEventListener('contextmenu', async (e) => {

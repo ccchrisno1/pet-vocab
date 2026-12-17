@@ -21,3 +21,5 @@ export function SetConfig(arg1:scheduler.Config):Promise<void>;
 export function SkipCurrent():Promise<void>;
 
 export function SubmitAnswer(arg1:string):Promise<scoring.Result>;
+
+export function UpdatePetRect(arg1:number,arg2:number,arg3:number,arg4:number):Promise<void>;

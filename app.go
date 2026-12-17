@@ -213,11 +213,49 @@ func (a *App) SetConfig(cfg scheduler.Config) {
 	}
 }
 
-// SetClickThrough 切换窗口鼠标穿透。
-// 前端在「只有宠物闲置」时传 true（透明区不挡鼠标，宠物变纯装饰）；
-// 在「弹出测验卡 / 打开设置面板」时传 false（恢复可交互，否则点不到输入框和按钮）。
+// SetClickThrough 切换窗口鼠标交互模式。
+// enabled=true  → 闲置态：启用「区域命中测试」——宠物身上可点可拖，透明区穿透到桌面。
+// enabled=false → 弹测验卡/设置面板：关闭命中测试 + 整窗恢复正常交互（否则点不到输入框和按钮）。
 func (a *App) SetClickThrough(enabled bool) {
-	platform.SetClickThrough(enabled)
+	if enabled {
+		// 闲置：宠物可点可拖 + 透明区穿透
+		hwnd := platform.MainWindowHandle()
+		if hwnd != 0 {
+			platform.EnableHitTest(hwnd, a.onPetTapped, nil)
+		} else {
+			// 兜底：拿不到 HWND 时退化为整窗穿透
+			platform.SetClickThrough(true)
+		}
+	} else {
+		// 弹卡/设置：先摘掉子类化命中测试，再确保整窗可交互
+		platform.DisableHitTest()
+		platform.SetClickThrough(false)
+	}
+}
+
+// UpdatePetRect 前端实时上报宠物在窗口客户区的位置矩形（CSS 像素）。
+// Go 侧会按系统 DPI 换算成物理像素再交给命中测试，确保高 DPI 下热区不错位。
+func (a *App) UpdatePetRect(x, y, w, h int32) {
+	// 前端拿到的是 DIP（逻辑像素），命中测试用物理像素，需乘 DPI 缩放。
+	scale := platform.GetDPIScale(platform.MainWindowHandle())
+	if scale <= 0 {
+		scale = 1
+	}
+	px := func(v int32) int32 { return int32(float64(v) * scale) }
+	platform.UpdatePetRect(platform.Rect{
+		Left:   px(x),
+		Top:    px(y),
+		Right:  px(x + w),
+		Bottom: px(y + h),
+	})
+}
+
+// onPetTapped 命中测试判定“在宠物身上松开左键”时回调（摸头）。
+// 推事件给前端，由前端播放开心动画/冒心心/说话。
+func (a *App) onPetTapped() {
+	if a.ctx != nil {
+		runtime.EventsEmit(a.ctx, "pet:tapped")
+	}
 }
 
 // SkipCurrent 用户点"跳过/稍后"，把当前词推迟一点再考，不判分。

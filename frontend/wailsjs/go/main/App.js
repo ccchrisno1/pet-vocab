@@ -37,3 +37,7 @@ export function SkipCurrent() {
 export function SubmitAnswer(arg1) {
   return window['go']['main']['App']['SubmitAnswer'](arg1);
 }
+
+export function UpdatePetRect(arg1, arg2, arg3, arg4) {
+  return window['go']['main']['App']['UpdatePetRect'](arg1, arg2, arg3, arg4);
+}
