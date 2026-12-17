@@ -1,6 +1,8 @@
 /* ===== 全局：透明 ===== */
 * { margin: 0; padding: 0; box-sizing: border-box; }
 html, body {
+  width: 100%;
+  height: 100%;                 /* 关键：必须给 body 高度，否则下面 #app 的 100% 会塌缩成 0 */
   background: transparent;      /* 关键：整个窗口透明 */
   overflow: hidden;
   user-select: none;
@@ -9,12 +11,16 @@ html, body {
 .hidden { display: none !important; }
 
 #app {
-  width: 320px;
-  height: 400px;
+  width: 100%;
+  height: 100%;
   position: relative;
 }
 
 /* ===== 桌宠本体 ===== */
+/*
+ * 调试期：宠物相关 div 背景全透明，只画彩色 border/outline 方便定位。
+ * 上线前把下面的调试边框删掉或注释即可（见文件底部「调试边框总开关」）。
+ */
 .pet {
   position: absolute;
   left: 50%;
@@ -22,6 +28,8 @@ html, body {
   transform: translateX(-50%);
   cursor: grab;
   transition: bottom 0.4s cubic-bezier(.34,1.56,.64,1);
+  /* 调试：宠物整体外框（红） */
+  outline: 1px dashed rgba(231,76,60,0.9);
 }
 .pet:active { cursor: grabbing; }
 
@@ -32,10 +40,17 @@ html, body {
   align-items: center;
   justify-content: center;
   font-size: 64px;
+  background: transparent;      /* 完全透明，只留边框 */
+  /* 调试：宠物身体包围盒（蓝）——将来 Live2D canvas 就画在这个盒子里 */
+  border: 1px solid rgba(52,152,219,0.9);
   /* 闲置呼吸动画 */
   animation: breathe 3s ease-in-out infinite;
 }
-.pet__face { line-height: 1; }
+.pet__face {
+  line-height: 1;
+  /* 调试：emoji 本体的盒子（绿），看清字形在框内的对齐 */
+  outline: 1px solid rgba(46,204,113,0.9);
+}
 
 @keyframes breathe {
   0%, 100% { transform: translateY(0) scale(1); }
@@ -76,6 +91,7 @@ html, body {
   right: -6px;
   font-size: 30px;
   animation: pop 0.5s cubic-bezier(.34,1.56,.64,1);
+  outline: 1px solid rgba(241,196,15,0.9); /* 调试：情感表情框（黄） */
 }
 @keyframes pop {
   0%   { transform: scale(0) rotate(-20deg); opacity: 0; }
@@ -97,6 +113,7 @@ html, body {
   white-space: nowrap;
   box-shadow: 0 2px 8px rgba(0,0,0,0.12);
   animation: pop 0.3s ease;
+  outline: 1px solid rgba(155,89,182,0.9); /* 调试：台词气泡框（紫） */
 }
 
 /* ===== 测验卡 ===== */
@@ -207,3 +224,17 @@ html, body {
   line-height: 1.6;
 }
 .settings__actions { display: flex; gap: 8px; }
+
+/* =========================================================
+ * 调试边框总开关
+ * 调试期：给 body 加 class="debug" 显示所有定位框（index.html 里已默认加上）
+ * 上线前：把 index.html 的 <body class="debug"> 改回 <body>，所有边框立即消失，
+ *        无需改动下面任何一条规则。
+ * ========================================================= */
+body:not(.debug) .pet,
+body:not(.debug) .pet__body,
+body:not(.debug) .pet__face,
+body:not(.debug) .emote,
+body:not(.debug) .speech { outline: none; border: none; }
+/* 注意：.pet__body 的 border 在调试关掉后也要移除，但测验卡/设置面板自身的
+   边框属于正式 UI，不受这个开关影响。 */

@@ -6,7 +6,12 @@
   <title>PetVocab</title>
   <link rel="stylesheet" href="src/style.css" />
 </head>
-<body>
+<!--
+  body 上的 class="debug" 是调试边框总开关：
+  · 调试期（现在）：保留 debug → 显示各 div 的彩色定位框
+  · 上线前：删掉 debug，写成 <body> → 所有调试边框自动消失
+-->
+<body class="debug">
   <!-- 透明根容器 -->
   <div id="app">
     <!-- 桌宠本体：闲置时显示，到点跑出来 -->

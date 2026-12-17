@@ -11,6 +11,7 @@ import (
 )
 
 // 纯静态前端：直接嵌入整个 frontend 目录（无构建步骤）
+//
 //go:embed all:frontend
 var frontendFS embed.FS
 
@@ -25,22 +26,25 @@ func main() {
 	}
 
 	err = wails.Run(&options.App{
-		Title:  "PetVocab",
+		Title: "PetVocab",
+		// 窗口尺寸 = 宠物包围盒 + 四周余量（给头顶气泡/心心/测验卡留空间）。
+		// 采用「点击穿透」方案后，窗口开大也没关系：透明区不挡鼠标，
+		// 视觉上只有宠物可见，不需要靠缩小窗口来“藏边框”。
 		Width:  320,
 		Height: 400,
 		// 桌宠窗口：无边框 + 透明 + 置顶 + 不占任务栏
-		Frameless:          true,
-		AlwaysOnTop:        true,
-		DisableResize:      true,
-		BackgroundColour:   &options.RGBA{R: 0, G: 0, B: 0, A: 0}, // 全透明
-		WindowStartState:   options.Normal,
-		Assets:             assets,
-		OnStartup:          app.startup,
-		OnShutdown:         app.shutdown,
+		Frameless:        true,
+		AlwaysOnTop:      true,
+		DisableResize:    true,
+		BackgroundColour: &options.RGBA{R: 0, G: 0, B: 0, A: 0}, // 全透明
+		WindowStartState: options.Normal,
+		Assets:           assets,
+		OnStartup:        app.startup,
+		OnShutdown:       app.shutdown,
 		// Windows 专属：透明相关两个标志位必须都开
 		Windows: &windows.Options{
-			WebviewIsTransparent: true, // WebView2 背景透明
-			WindowIsTranslucent:  true, // 窗口透明
+			WebviewIsTransparent: true,  // WebView2 背景透明
+			WindowIsTranslucent:  false, // 窗口透明
 			DisableWindowIcon:    true,
 		},
 		// 绑定给前端调用的结构

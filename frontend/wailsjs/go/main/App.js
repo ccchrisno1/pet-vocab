@@ -22,6 +22,10 @@ export function ImportWords(arg1) {
   return window['go']['main']['App']['ImportWords'](arg1);
 }
 
+export function SetClickThrough(arg1) {
+  return window['go']['main']['App']['SetClickThrough'](arg1);
+}
+
 export function SetConfig(arg1) {
   return window['go']['main']['App']['SetConfig'](arg1);
 }

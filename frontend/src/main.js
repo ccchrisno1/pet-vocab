@@ -23,6 +23,13 @@ const settings    = document.getElementById('settings');
 let currentWord = '';
 let lastResult  = null;
 
+// ===== 点击穿透控制 =====
+// 闲置（只有宠物）→ 穿透：透明区不挡鼠标，宠物变纯装饰，点到的是下面的桌面/浏览器
+// 弹测验卡 / 开设置 → 关闭穿透：否则点不到输入框和按钮
+function setThrough(enabled) {
+  if (backend && backend.SetClickThrough) backend.SetClickThrough(enabled);
+}
+
 // ===== 情感动画状态机 =====
 function setPetState(state) {
   pet.classList.remove('pet--idle','pet--excited','pet--happy','pet--sad','pet--sleep');
@@ -52,6 +59,8 @@ EventsOn && EventsOn('quiz:show', (payload) => {
   // 宠物兴奋跳出来
   setPetState('excited');
   showSpeech('考你一个词~');
+  // 弹卡期间必须可交互 → 关闭穿透
+  setThrough(false);
   // 填卡并展示
   quizWord.textContent = payload.word;
   quizPos.textContent  = payload.pos || '';
@@ -83,6 +92,7 @@ async function submitAnswer() {
     const praises = ['答对啦!', '漂亮!', '记得很牢~', '就是这么准!'];
     showSpeech(praises[Math.floor(Math.random()*praises.length)]);
     quizCard.classList.add('hidden');
+    setThrough(true); // 卡片收起 → 恢复穿透
     setTimeout(() => setPetState('idle'), 1800);
   } else {
     // ❌ 答错：歪头 + 给正确答案 + 问要不要看详情
@@ -101,6 +111,7 @@ answerInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') submitAn
 btnSkip.addEventListener('click', async () => {
   if (backend) await backend.SkipCurrent();
   quizCard.classList.add('hidden');
+  setThrough(true); // 卡片收起 → 恢复穿透
   setPetState('idle');
   showSpeech('那下次再考你~', 1500);
 });
@@ -138,6 +149,7 @@ pet.addEventListener('contextmenu', async (e) => {
   document.getElementById('statsBox').innerHTML =
     `词库总数：${stats.totalWords}<br>待复习：${stats.dueWords}<br>已掌握：${stats.mastered}`;
   settings.classList.remove('hidden');
+  setThrough(false); // 设置面板要交互 → 关闭穿透
 });
 
 document.getElementById('btnSaveCfg').addEventListener('click', async () => {
@@ -151,11 +163,16 @@ document.getElementById('btnSaveCfg').addEventListener('click', async () => {
   };
   if (backend) await backend.SetConfig(cfg);
   settings.classList.add('hidden');
+  setThrough(true); // 设置面板关闭 → 恢复穿透
   showSpeech('设置已保存', 1500);
 });
 
 document.getElementById('btnCloseCfg').addEventListener('click', () => {
   settings.classList.add('hidden');
+  setThrough(true); // 设置面板关闭 → 恢复穿透
 });
 
 console.log('PetVocab 前端已就绪');
+
+// 启动即进入「闲置穿透」态：只有宠物显示，透明区不挡鼠标
+setThrough(true);

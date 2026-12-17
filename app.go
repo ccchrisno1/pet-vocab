@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 
+	"pet-vocab/internal/platform"
 	"pet-vocab/internal/scheduler"
 	"pet-vocab/internal/scoring"
 	"pet-vocab/internal/sm2"
@@ -210,6 +211,13 @@ func (a *App) SetConfig(cfg scheduler.Config) {
 	if a.scheduler != nil {
 		a.scheduler.UpdateConfig(cfg)
 	}
+}
+
+// SetClickThrough 切换窗口鼠标穿透。
+// 前端在「只有宠物闲置」时传 true（透明区不挡鼠标，宠物变纯装饰）；
+// 在「弹出测验卡 / 打开设置面板」时传 false（恢复可交互，否则点不到输入框和按钮）。
+func (a *App) SetClickThrough(enabled bool) {
+	platform.SetClickThrough(enabled)
 }
 
 // SkipCurrent 用户点"跳过/稍后"，把当前词推迟一点再考，不判分。

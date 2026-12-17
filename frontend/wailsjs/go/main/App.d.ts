@@ -14,6 +14,8 @@ export function GetWordDetail(arg1:string):Promise<string>;
 
 export function ImportWords(arg1:string):Promise<number>;
 
+export function SetClickThrough(arg1:boolean):Promise<void>;
+
 export function SetConfig(arg1:scheduler.Config):Promise<void>;
 
 export function SkipCurrent():Promise<void>;
