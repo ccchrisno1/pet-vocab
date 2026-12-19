@@ -99,8 +99,16 @@ func (a *App) startup(ctx context.Context) {
 	logging.Infof("PetVocab 后端已启动，数据库=%s，配置: enabled=%v interval=%d分钟 活跃=%d-%d 每日上限=%d",
 		dbPath, a.cfg.Enabled, a.cfg.IntervalMin, a.cfg.ActiveStart, a.cfg.ActiveEnd, a.cfg.DailyMax)
 
-	// 启动时默认停靠到右下角并缩到右边缘；之后由拖动吸附和悬停展开逻辑接管。
+	// 桌宠只驻留在系统托盘，不出现在任务栏；设置窗口进程保持正常的任务栏按钮。
 	if hwnd := platform.MainWindowHandle(); hwnd != 0 {
+		platform.HideWindowFromTaskbar(hwnd)
+		platform.SetPetMenuHandler(a.handlePetMenuCommand)
+		if err := platform.AddTrayIcon(hwnd); err != nil {
+			logging.Warnf("添加托盘图标失败: %v", err)
+		} else {
+			logging.Infof("托盘图标已添加")
+		}
+		// 启动时默认停靠到右下角并缩到右边缘；之后由拖动吸附和悬停展开逻辑接管。
 		platform.DockPetToRightEdge(hwnd)
 	}
 
@@ -110,7 +118,9 @@ func (a *App) startup(ctx context.Context) {
 
 func (a *App) shutdown(ctx context.Context) {
 	if !a.settingsOnly {
-		// 退出桌宠（包括右键菜单“退出”）时，一并结束设置窗口进程。
+		// 退出桌宠时一并清理托盘图标，并结束设置窗口进程。
+		platform.RemoveTrayIcon()
+		platform.SetPetMenuHandler(nil)
 		a.stopSettingsChild()
 	}
 	if a.scheduler != nil {

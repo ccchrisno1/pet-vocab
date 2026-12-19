@@ -271,6 +271,9 @@ func petWndProc(hwnd uintptr, msg uint32, wparam, lparam uintptr) uintptr {
 	if msg == wmPetContextMenu {
 		return uintptr(showPetContextMenuOnUIThread(hwnd))
 	}
+	if ret, handled := handleTrayWindowMessage(hwnd, msg, lparam); handled {
+		return ret
+	}
 
 	hitMu.Lock()
 	active := hitTestActive

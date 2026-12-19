@@ -51,6 +51,11 @@ func (a *App) OpenPetContextMenu() {
 	logging.Infof("打开桌宠右键菜单")
 	cmd := platform.ShowPetContextMenu(hwnd)
 	logging.Infof("桌宠右键菜单选择: %d", cmd)
+	a.handlePetMenuCommand(cmd)
+}
+
+// handlePetMenuCommand 统一处理桌宠窗口右键菜单和托盘菜单的命令。
+func (a *App) handlePetMenuCommand(cmd int) {
 	switch cmd {
 	case platform.PetMenuStartReview:
 		a.StartReview()
