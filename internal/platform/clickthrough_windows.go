@@ -10,20 +10,29 @@ import (
 )
 
 var (
-	user32                = syscall.NewLazyDLL("user32.dll")
-	procFindWindowW       = user32.NewProc("FindWindowW")
-	procGetWindowLongPtrW = user32.NewProc("GetWindowLongPtrW")
-	procSetWindowLongPtrW = user32.NewProc("SetWindowLongPtrW")
-	procCallWindowProcW   = user32.NewProc("CallWindowProcW")
-	procDefWindowProcW    = user32.NewProc("DefWindowProcW")
-	procGetWindowRect     = user32.NewProc("GetWindowRect")
-	procGetDpiForWindow   = user32.NewProc("GetDpiForWindow")
-	procLoadCursorW       = user32.NewProc("LoadCursorW")
-	procSetCursor         = user32.NewProc("SetCursor")
-	procGetCursorPos      = user32.NewProc("GetCursorPos")
-	procClientToScreen    = user32.NewProc("ClientToScreen")
-	procGetAsyncKeyState  = user32.NewProc("GetAsyncKeyState")
-	procSetWindowPos      = user32.NewProc("SetWindowPos")
+	user32                  = syscall.NewLazyDLL("user32.dll")
+	procFindWindowW         = user32.NewProc("FindWindowW")
+	procGetWindowLongPtrW   = user32.NewProc("GetWindowLongPtrW")
+	procSetWindowLongPtrW   = user32.NewProc("SetWindowLongPtrW")
+	procCallWindowProcW     = user32.NewProc("CallWindowProcW")
+	procDefWindowProcW      = user32.NewProc("DefWindowProcW")
+	procGetWindowRect       = user32.NewProc("GetWindowRect")
+	procGetDpiForWindow     = user32.NewProc("GetDpiForWindow")
+	procLoadCursorW         = user32.NewProc("LoadCursorW")
+	procSetCursor           = user32.NewProc("SetCursor")
+	procGetCursorPos        = user32.NewProc("GetCursorPos")
+	procClientToScreen      = user32.NewProc("ClientToScreen")
+	procGetAsyncKeyState    = user32.NewProc("GetAsyncKeyState")
+	procSetWindowPos        = user32.NewProc("SetWindowPos")
+	procMonitorFromWindow   = user32.NewProc("MonitorFromWindow")
+	procGetMonitorInfoW     = user32.NewProc("GetMonitorInfoW")
+	procShowWindow          = user32.NewProc("ShowWindow")
+	procSetForegroundWindow = user32.NewProc("SetForegroundWindow")
+
+	kernel32                = syscall.NewLazyDLL("kernel32.dll")
+	procOpenProcess         = kernel32.NewProc("OpenProcess")
+	procWaitForSingleObject = kernel32.NewProc("WaitForSingleObject")
+	procCloseHandle         = kernel32.NewProc("CloseHandle")
 )
 
 const dpiBase = 96.0
@@ -46,8 +55,14 @@ const (
 
 	// SetWindowPos flags
 	swpNoSize     = 0x0001
+	swpNoZOrder   = 0x0004
 	swpNoActivate = 0x0010
 	hwndTopmost   = ^uintptr(0) // -1 → HWND_TOPMOST
+
+	monitorDefaultToNearest = 0x00000002
+	swRestore               = 9
+	synchronize             = 0x00100000
+	waitInfinite            = 0xFFFFFFFF
 
 	tapMoveSlop = 4 // 按下到松开位移小于该值才算“点击”（否则算拖动）
 
@@ -116,6 +131,190 @@ func GetDPIScale(hwnd uintptr) float64 {
 	return float64(dpi) / dpiBase
 }
 
+// monitorInfo 对应 Win32 的 MONITORINFO 结构。
+type monitorInfo struct {
+	cbSize    uint32
+	rcMonitor Rect
+	rcWork    Rect
+	dwFlags   uint32
+}
+
+// GetWindowBounds 返回窗口在屏幕上的物理像素矩形（用于保存/恢复窗口位置）。
+func GetWindowBounds(hwnd uintptr) Rect {
+	if hwnd == 0 {
+		return Rect{}
+	}
+	var wr Rect
+	procGetWindowRect.Call(hwnd, uintptr(unsafe.Pointer(&wr)))
+	return wr
+}
+
+// MoveWindowToPosition 把窗口移动到屏幕坐标（物理像素），不改变尺寸与层级。
+func MoveWindowToPosition(hwnd uintptr, x, y int32) {
+	if hwnd == 0 {
+		return
+	}
+	procSetWindowPos.Call(hwnd, 0, uintptr(x), uintptr(y), 0, 0, swpNoSize|swpNoZOrder|swpNoActivate)
+}
+
+// monitorWorkArea 返回窗口所在显示器去掉任务栏后的可用工作区（物理像素）。
+func monitorWorkArea(hwnd uintptr) (Rect, bool) {
+	if hwnd == 0 {
+		return Rect{}, false
+	}
+	mon, _, _ := procMonitorFromWindow.Call(hwnd, monitorDefaultToNearest)
+	if mon == 0 {
+		return Rect{}, false
+	}
+	mi := monitorInfo{cbSize: uint32(unsafe.Sizeof(monitorInfo{}))}
+	ok, _, _ := procGetMonitorInfoW.Call(mon, uintptr(unsafe.Pointer(&mi)))
+	if ok == 0 {
+		return Rect{}, false
+	}
+	return mi.rcWork, true
+}
+
+// ActivateWindowByTitle 找到标题匹配的窗口并恢复/带到前台，用于重新激活已打开的设置窗口。
+func ActivateWindowByTitle(title string) bool {
+	hwnd := findWindowByTitle(title)
+	if hwnd == 0 {
+		return false
+	}
+	procShowWindow.Call(hwnd, swRestore)
+	procSetForegroundWindow.Call(hwnd)
+	return true
+}
+
+// WaitForProcessExit 阻塞直到 pid 对应的进程退出（用于子窗口跟随主进程关闭）。
+func WaitForProcessExit(pid int) {
+	if pid <= 0 {
+		return
+	}
+	h, _, _ := procOpenProcess.Call(synchronize, 0, uintptr(uint32(pid)))
+	if h == 0 {
+		return
+	}
+	procWaitForSingleObject.Call(h, waitInfinite)
+	procCloseHandle.Call(h)
+}
+
+// ==================== 右侧自动停靠 ====================
+//
+// 默认把桌宠窗口移到工作区最右边之外，只露出宠物左侧一小条；
+// 到抽查时间由 ShowPetForQuiz 把整扇窗移到右下角显示；
+// 用户一旦手动拖动宠物，就退出自动停靠（dockBypass），此后位置完全由用户掌握。
+
+const (
+	dockSliverDip = 28 // 缩在右边缘时露出的宠物宽度（逻辑像素）
+	dockMarginDip = 16 // 探出来时离工作区右下角的距离（逻辑像素）
+)
+
+// DockPetToRightEdge 把宠物窗口停靠到当前显示器工作区右边缘，只露出宠物一小条。
+// 需要前端已上报宠物矩形；没有时按 320 DIP 窗口比例估算。
+func DockPetToRightEdge(hwnd uintptr) bool {
+	if hwnd == 0 {
+		return false
+	}
+
+	hitMu.Lock()
+	if dockBypass {
+		hitMu.Unlock()
+		return false
+	}
+	pr := petRect
+	valid := rectValid
+	hitMu.Unlock()
+
+	work, ok := monitorWorkArea(hwnd)
+	if !ok {
+		return false
+	}
+	wr := GetWindowBounds(hwnd)
+	winW := wr.Right - wr.Left
+	winH := wr.Bottom - wr.Top
+	if winW <= 0 || winH <= 0 {
+		return false
+	}
+
+	scale := GetDPIScale(hwnd)
+	if scale <= 0 {
+		scale = 1
+	}
+	if !valid || pr.Right <= pr.Left {
+		// .pet__face（emoji 本体）在 320 DIP 宽窗口里大约位于 [129, 193]。
+		ratio := float64(winW) / 320.0
+		pr = Rect{Left: int32(129 * ratio), Right: int32(193 * ratio)}
+	}
+	petW := pr.Right - pr.Left
+	sliver := int32(float64(dockSliverDip) * scale)
+	if sliver > petW/2 {
+		sliver = petW / 2
+	}
+	margin := int32(float64(dockMarginDip) * scale)
+
+	// 宠物右边缘越过工作区右边界 petW-sliver 像素，屏幕内只剩左侧 sliver 宽的一条。
+	x := work.Right + petW - sliver - pr.Right
+	y := work.Bottom - winH - margin
+	if y < work.Top {
+		y = work.Top
+	}
+	MoveWindowToPosition(hwnd, x, y)
+
+	hitMu.Lock()
+	dockMode = true
+	dockHidden = true
+	hitMu.Unlock()
+	logInfof("DockPetToRightEdge: 停靠右边缘 x=%d y=%d，露出宠物约 %.0f DIP", x, y, float64(sliver)/scale)
+	return true
+}
+
+// ShowPetForQuiz 如果桌宠处于自动停靠的缩回状态，把窗口移到工作区右下角完整显示。
+func ShowPetForQuiz(hwnd uintptr) bool {
+	if hwnd == 0 {
+		return false
+	}
+	hitMu.Lock()
+	shouldShow := dockMode && dockHidden && !dockBypass
+	hitMu.Unlock()
+	if !shouldShow {
+		return false
+	}
+	work, ok := monitorWorkArea(hwnd)
+	if !ok {
+		return false
+	}
+	wr := GetWindowBounds(hwnd)
+	w := wr.Right - wr.Left
+	h := wr.Bottom - wr.Top
+	scale := GetDPIScale(hwnd)
+	if scale <= 0 {
+		scale = 1
+	}
+	margin := int32(float64(dockMarginDip) * scale)
+	x := work.Right - w - margin
+	y := work.Bottom - h - margin
+	moveWindowTo(hwnd, x, y)
+	hitMu.Lock()
+	dockHidden = false
+	hitMu.Unlock()
+	logInfof("ShowPetForQuiz: 桌宠探出 x=%d y=%d", x, y)
+	return true
+}
+
+// HidePetToRightEdge 在测验结束后把桌宠重新缩回右边缘（仅未手动拖动过时）。
+func HidePetToRightEdge(hwnd uintptr) bool {
+	if hwnd == 0 {
+		return false
+	}
+	hitMu.Lock()
+	shouldHide := dockMode && !dockHidden && !dockBypass
+	hitMu.Unlock()
+	if !shouldHide {
+		return false
+	}
+	return DockPetToRightEdge(hwnd)
+}
+
 // ==================== 悬停切换穿透 + 轮询拖动 ====================
 //
 // 架构（吸取前几版教训）：
@@ -143,7 +342,13 @@ var (
 
 	lastTransparent bool // 上一次穿透状态，去重避免重复 SetWindowLong
 	interactStop    chan struct{}
+	interactDone    chan struct{} // 轮询 goroutine 的退出信号（DisableHitTest 等待它真正结束）
 	interactRunning bool
+
+	// 右侧自动停靠（桌宠藏在屏幕右边缘、到点探出来）
+	dockMode   bool // 是否处于自动停靠模式
+	dockHidden bool // 当前是否缩在右边缘
+	dockBypass bool // 用户手动拖动过：不再自动停靠/缩回
 
 	// 拖动/点击状态（仅在轮询 goroutine 内读写，无需加锁）
 	pressArmed  bool
@@ -306,6 +511,8 @@ func startInteractWatcher(hwnd uintptr) {
 	interactRunning = true
 	interactStop = make(chan struct{})
 	stop := interactStop
+	done := make(chan struct{})
+	interactDone = done
 	pressArmed = false
 	dragActive = false
 	logTickN = 0
@@ -313,6 +520,7 @@ func startInteractWatcher(hwnd uintptr) {
 	logInfof("startInteractWatcher: 启动轮询 (间隔 %dms, hwnd=0x%X)", interactPollMs, hwnd)
 
 	go func() {
+		defer close(done)
 		ticker := time.NewTicker(time.Duration(interactPollMs) * time.Millisecond)
 		defer ticker.Stop()
 		for {
@@ -351,6 +559,12 @@ func tickInteract(hwnd uintptr) {
 				dy := cp.Y - pressStart.Y
 				if abs32(dx) > tapMoveSlop || abs32(dy) > tapMoveSlop {
 					dragActive = true
+					// 用户开始自由拖动：退出自动停靠，之后不再自动缩回右边缘。
+					hitMu.Lock()
+					dockBypass = true
+					dockMode = false
+					dockHidden = false
+					hitMu.Unlock()
 					setTransparent(hwnd, false) // 拖动中确保不穿透
 					logf("拖动开始: 位移超阈值 %d,%d", dx, dy)
 				}
@@ -414,11 +628,17 @@ func abs32(v int32) int32 {
 func stopInteractWatcher() {
 	hitMu.Lock()
 	stop := interactStop
+	done := interactDone
 	interactRunning = false
 	interactStop = nil
+	interactDone = nil
 	hitMu.Unlock()
 	if stop != nil {
 		close(stop)
+	}
+	// 等轮询 goroutine 真正退出，避免它在 DisableHitTest 之后又把 WS_EX_TRANSPARENT 设回去。
+	if done != nil {
+		<-done
 	}
 }
 

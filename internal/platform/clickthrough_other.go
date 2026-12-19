@@ -31,3 +31,24 @@ func MainWindowHandle() uintptr { return 0 }
 
 // GetDPIScale 非 Windows 返回 1.0（不做缩放）。
 func GetDPIScale(hwnd uintptr) float64 { return 1 }
+
+// GetWindowBounds 非 Windows 空实现。
+func GetWindowBounds(hwnd uintptr) Rect { return Rect{} }
+
+// MoveWindowToPosition 非 Windows 空实现。
+func MoveWindowToPosition(hwnd uintptr, x, y int32) {}
+
+// ActivateWindowByTitle 非 Windows 空实现。
+func ActivateWindowByTitle(title string) bool { return false }
+
+// WaitForProcessExit 非 Windows 空实现：永久阻塞（手动等父进程退出只在 Windows 上实现）。
+func WaitForProcessExit(pid int) { select {} }
+
+// DockPetToRightEdge 非 Windows 空实现。
+func DockPetToRightEdge(hwnd uintptr) bool { return false }
+
+// ShowPetForQuiz 非 Windows 空实现。
+func ShowPetForQuiz(hwnd uintptr) bool { return false }
+
+// HidePetToRightEdge 非 Windows 空实现。
+func HidePetToRightEdge(hwnd uintptr) bool { return false }

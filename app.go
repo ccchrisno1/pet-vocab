@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -23,7 +25,19 @@ import (
 const (
 	dbPath             = "pet-vocab.db"
 	schedulerConfigKey = "scheduler_config"
+	manualTriggerKey   = "manual_trigger_request"
 	skipPostpone       = 10 * time.Minute // 点"稍后"后推迟多久再考
+
+	// 桌宠窗口（透明、置顶、可点击穿透）只包围宠物和气泡。
+	idleWindowWidth  = 320
+	idleWindowHeight = 400
+
+	// 设置窗口是独立的普通桌面窗口（标准标题栏、可缩放、可最小化/关闭）。
+	settingsWindowTitle     = "PetVocab 设置"
+	settingsWindowWidth     = 660
+	settingsWindowHeight    = 700
+	settingsWindowMinWidth  = 560
+	settingsWindowMinHeight = 480
 )
 
 // App 是 Wails 后端主结构，所有方法都会暴露给前端调用。
@@ -34,6 +48,13 @@ type App struct {
 	cfg       scheduler.Config
 	mu        sync.Mutex
 	pending   *sm2.Card // 当前正在抽查的卡
+
+	// 设置窗口是一个独立进程（同一个 exe 以设置模式启动），避免和桌宠共用
+	// 透明置顶窗口。以下字段只用于桌宠进程里管理设置子进程。
+	settingsOnly bool
+	parentPID    int
+	settingsMu   sync.Mutex
+	settingsProc *os.Process
 }
 
 // storeWrap 包装存储，便于延迟初始化（Wails 启动时 ctx 才可用）。
@@ -47,6 +68,7 @@ func NewApp() *App {
 }
 
 // startup 在 Wails 就绪后调用：初始化数据库、调度器。
+// 设置窗口模式下只打开数据库和配置，不启动调度器，避免同一份计划被触发两次。
 func (a *App) startup(ctx context.Context) {
 	a.ctx = ctx
 
@@ -59,6 +81,19 @@ func (a *App) startup(ctx context.Context) {
 	// 读取已保存的配置，首次运行时使用默认配置
 	a.cfg = a.loadConfig()
 
+	if a.settingsOnly {
+		logging.Infof("PetVocab 设置窗口后端已启动，pid=%d，数据库=%s", os.Getpid(), dbPath)
+		if a.parentPID > 0 {
+			go func() {
+				// 主程序退出（或被 wails dev 重启）后，设置窗口也随之关闭，避免留下孤儿窗口。
+				platform.WaitForProcessExit(a.parentPID)
+				logging.Infof("主程序已退出，设置窗口自动关闭")
+				runtime.Quit(ctx)
+			}()
+		}
+		return
+	}
+
 	// 建调度器：到点触发抽查 -> 通知前端
 	a.scheduler = scheduler.New(a.cfg, a.triggerQuiz)
 	if a.cfg.Enabled {
@@ -67,6 +102,15 @@ func (a *App) startup(ctx context.Context) {
 
 	logging.Infof("PetVocab 后端已启动，数据库=%s，配置: enabled=%v interval=%d分钟 活跃=%d-%d 每日上限=%d",
 		dbPath, a.cfg.Enabled, a.cfg.IntervalMin, a.cfg.ActiveStart, a.cfg.ActiveEnd, a.cfg.DailyMax)
+
+	// 默认藏到屏幕最右侧边缘，只露出宠物的一小条；到抽查时间再探出来。
+	// 这里先用兜底比例停靠，前端上报真实宠物矩形后会再精确停靠一次。
+	if hwnd := platform.MainWindowHandle(); hwnd != 0 {
+		platform.DockPetToRightEdge(hwnd)
+	}
+
+	// 监听设置窗口对配置/词库的修改，以及手动抽查请求。
+	go a.watchExternalChanges(ctx)
 }
 
 func (a *App) shutdown(ctx context.Context) {
@@ -77,6 +121,96 @@ func (a *App) shutdown(ctx context.Context) {
 		a.store.Close()
 	}
 	logging.Infof("PetVocab 后端已关闭")
+}
+
+// GetWindowMode 返回当前窗口模式："pet" 或 "settings"。
+// 同一个前端入口会根据它加载桌宠或设置页的脚本/样式。
+func (a *App) GetWindowMode() string {
+	if a.settingsOnly {
+		return "settings"
+	}
+	return "pet"
+}
+
+// watchExternalChanges 在桌宠进程中轮询数据库，接收设置窗口（独立进程）的改动：
+//   - 调度配置变化 -> 热更新本进程的调度器；
+//   - 手动抽查请求 -> 立即触发一次抽查；
+//   - 待抽查的单词被删除 -> 取消当前测验卡。
+//
+// 使用轮询而不是跨进程 IPC，简单可靠；500ms 的延迟对设置修改来说不可感知。
+func (a *App) watchExternalChanges(ctx context.Context) {
+	lastTrigger, _ := a.store.GetSetting(manualTriggerKey)
+	ticker := time.NewTicker(500 * time.Millisecond)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			a.syncConfigFromStore()
+			a.syncPendingWithStore()
+			if cur, err := a.store.GetSetting(manualTriggerKey); err == nil && cur != "" && cur != lastTrigger {
+				lastTrigger = cur
+				logging.Infof("收到设置窗口的手动抽查请求")
+				a.triggerQuiz()
+			}
+		}
+	}
+}
+
+// syncConfigFromStore 检查设置窗口是否保存了新的调度配置，有变化则热更新。
+func (a *App) syncConfigFromStore() {
+	raw, err := a.store.GetSetting(schedulerConfigKey)
+	if err != nil || strings.TrimSpace(raw) == "" {
+		return
+	}
+	var cfg scheduler.Config
+	if err := json.Unmarshal([]byte(raw), &cfg); err != nil || validateConfig(cfg) != nil {
+		return
+	}
+
+	a.mu.Lock()
+	if a.cfg == cfg {
+		a.mu.Unlock()
+		return
+	}
+	a.cfg = cfg
+	a.mu.Unlock()
+
+	logging.Infof("检测到设置窗口修改配置，热更新调度: enabled=%v interval=%d分钟 活跃=%d-%d 每日上限=%d",
+		cfg.Enabled, cfg.IntervalMin, cfg.ActiveStart, cfg.ActiveEnd, cfg.DailyMax)
+	if a.scheduler != nil {
+		a.scheduler.UpdateConfig(cfg)
+	}
+}
+
+// syncPendingWithStore 如果正在抽查的单词已在设置窗口里被删除，取消本次测验。
+func (a *App) syncPendingWithStore() {
+	a.mu.Lock()
+	card := a.pending
+	a.mu.Unlock()
+	if card == nil {
+		return
+	}
+	entry, err := a.store.GetWord(card.Word)
+	if err != nil || entry != nil {
+		return
+	}
+
+	a.mu.Lock()
+	cleared := false
+	if a.pending != nil && a.pending.Word == card.Word {
+		a.pending = nil
+		cleared = true
+	}
+	a.mu.Unlock()
+	if cleared {
+		logging.Infof("单词 %s 已在设置窗口中被删除，取消当前测验", card.Word)
+		if a.ctx != nil {
+			runtime.EventsEmit(a.ctx, "quiz:cancel")
+		}
+	}
 }
 
 // loadConfig 从数据库读取调度配置；读取失败或配置非法时回退默认配置。
@@ -169,6 +303,10 @@ func (a *App) triggerQuiz() bool {
 		pos = entry.Pos
 		detail = entry.Detail
 	}
+	// 如果桌宠正缩在屏幕右边缘，先探出来再弹测验卡。
+	if hwnd := platform.MainWindowHandle(); hwnd != 0 {
+		platform.ShowPetForQuiz(hwnd)
+	}
 	// 让前端：宠物跑出来 + 弹测验卡
 	if a.ctx != nil {
 		runtime.EventsEmit(a.ctx, "quiz:show", QuizPayload{
@@ -179,11 +317,113 @@ func (a *App) triggerQuiz() bool {
 	return true
 }
 
-// TriggerNow 手动触发一次抽查（忽略调度时段与每日上限，但仍只抽取到期单词）。
-// 用于设置页的"立即抽查"按钮，返回是否弹出了测验卡。
-func (a *App) TriggerNow() bool {
-	logging.Infof("用户手动触发抽查")
-	return a.triggerQuiz()
+// RequestQuiz 由设置窗口调用：写入一个请求序号，桌宠进程轮询到后会立即触发一次抽查。
+func (a *App) RequestQuiz() error {
+	if a.store == nil {
+		return fmt.Errorf("数据库尚未就绪")
+	}
+	seq := strconv.FormatInt(time.Now().UnixNano(), 10)
+	if err := a.store.SetSetting(manualTriggerKey, seq); err != nil {
+		return fmt.Errorf("发送抽查请求失败: %w", err)
+	}
+	logging.Infof("设置窗口已发送手动抽查请求")
+	return nil
+}
+
+// CloseSettingsWindow 关闭设置窗口（仅设置进程里有效）。页内 × 按钮调用它；
+// 系统标题栏的关闭按钮由 Wails 直接结束这个进程。
+func (a *App) CloseSettingsWindow() {
+	if !a.settingsOnly || a.ctx == nil {
+		return
+	}
+	runtime.Quit(a.ctx)
+}
+
+// OpenSettings 打开（或激活）设置窗口。
+// Wails v2 单个进程只有一个窗口，所以这里启动同一个 exe 的第二个进程（设置模式），
+// 得到真正的独立窗口：标准标题栏、可缩放、可最小化/关闭，也不受桌宠透明穿透影响。
+func (a *App) OpenSettings() error {
+	if a.settingsOnly {
+		return nil
+	}
+
+	a.settingsMu.Lock()
+	defer a.settingsMu.Unlock()
+
+	if a.settingsProc != nil {
+		// 子进程仍在运行：把已有设置窗口带到前台。
+		platform.ActivateWindowByTitle(settingsWindowTitle)
+		return nil
+	}
+
+	exe, err := os.Executable()
+	if err != nil {
+		return fmt.Errorf("获取程序路径失败: %w", err)
+	}
+	cmd := exec.Command(exe)
+	cmd.Env = settingsChildEnv()
+	if err := cmd.Start(); err != nil {
+		logging.Errorf("启动设置窗口失败: %v", err)
+		return fmt.Errorf("启动设置窗口失败: %w", err)
+	}
+	proc := cmd.Process
+	a.settingsProc = proc
+	logging.Infof("已打开设置窗口，pid=%d", proc.Pid)
+
+	go func() {
+		_ = cmd.Wait()
+		a.settingsMu.Lock()
+		if a.settingsProc == proc {
+			a.settingsProc = nil
+		}
+		a.settingsMu.Unlock()
+		logging.Infof("设置窗口已关闭")
+	}()
+	return nil
+}
+
+// settingsChildEnv 构造设置子进程的环境变量：
+// 继承 assetdir / loglevel 等 Wails dev 环境，但去掉 devserver，避免和主进程争抢端口。
+func settingsChildEnv() []string {
+	env := os.Environ()
+	out := make([]string, 0, len(env)+2)
+	for _, kv := range env {
+		key := kv
+		if i := strings.IndexByte(kv, '='); i >= 0 {
+			key = kv[:i]
+		}
+		switch strings.ToUpper(key) {
+		case "DEVSERVER", "PETVOCAB_MODE", "PETVOCAB_PARENT_PID":
+			continue
+		}
+		out = append(out, kv)
+	}
+	out = append(out, "PETVOCAB_MODE=settings", "PETVOCAB_PARENT_PID="+strconv.Itoa(os.Getpid()))
+	return out
+}
+
+// DockPet 让桌宠停靠到屏幕右边缘（前端拿到真实宠物矩形后调用一次）。
+func (a *App) DockPet() {
+	if a.settingsOnly {
+		return
+	}
+	if hwnd := platform.MainWindowHandle(); hwnd != 0 {
+		platform.DockPetToRightEdge(hwnd)
+	}
+}
+
+// QuizDismissed 前端在考核完成/关闭测验卡后调用：把桌宠缩回屏幕右边缘。
+// 如果此时已有新测验（pending 非空）则不动，避免把新题缩回去。
+func (a *App) QuizDismissed() {
+	a.mu.Lock()
+	pending := a.pending
+	a.mu.Unlock()
+	if pending != nil {
+		return
+	}
+	if hwnd := platform.MainWindowHandle(); hwnd != 0 {
+		platform.HidePetToRightEdge(hwnd)
+	}
 }
 
 // SubmitAnswer 前端收到用户输入的释义后调用，返回判分与情感反馈指令。

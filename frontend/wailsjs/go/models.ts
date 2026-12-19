@@ -28,11 +28,11 @@ export namespace scheduler {
 export namespace scoring {
 	
 	export class Result {
-	    Correct: boolean;
-	    Quality: number;
-	    Matched: string;
-	    UserInput: string;
-	    Normalized: string;
+	    correct: boolean;
+	    quality: number;
+	    matched: string;
+	    userInput: string;
+	    normalized: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new Result(source);
@@ -40,11 +40,11 @@ export namespace scoring {
 	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
-	        this.Correct = source["Correct"];
-	        this.Quality = source["Quality"];
-	        this.Matched = source["Matched"];
-	        this.UserInput = source["UserInput"];
-	        this.Normalized = source["Normalized"];
+	        this.correct = source["correct"];
+	        this.quality = source["quality"];
+	        this.matched = source["matched"];
+	        this.userInput = source["userInput"];
+	        this.normalized = source["normalized"];
 	    }
 	}
 

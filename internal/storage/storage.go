@@ -29,6 +29,12 @@ func Open(path string) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
+	// 设置窗口和桌宠是两个进程，会同时访问同一个 SQLite 文件。
+	// 设置忙等超时，遇到短暂的写锁时自动重试，避免 "database is locked"。
+	if _, err := db.Exec(`PRAGMA busy_timeout = 5000`); err != nil {
+		db.Close()
+		return nil, err
+	}
 	s := &Store{db: db}
 	if err := s.migrate(); err != nil {
 		db.Close()

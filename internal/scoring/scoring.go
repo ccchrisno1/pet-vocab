@@ -9,12 +9,14 @@ import (
 )
 
 // Result 判分结果，会返回给前端驱动情感动画。
+// 注意：JSON tag 必须与前端读取的字段名（小写开头）保持一致，
+// 否则 Wails 序列化成 Correct/Matched，前端读 result.correct 会是 undefined。
 type Result struct {
-	Correct    bool   // 是否答对（质量>=3）
-	Quality    int    // 映射到 SM-2 的质量分 0-5
-	Matched    string // 命中的标准释义（答对时展示）
-	UserInput  string // 用户输入原文
-	Normalized string // 归一化后的输入
+	Correct    bool   `json:"correct"`    // 是否答对（质量>=3）
+	Quality    int    `json:"quality"`    // 映射到 SM-2 的质量分 0-5
+	Matched    string `json:"matched"`    // 命中的标准释义（答对时展示）
+	UserInput  string `json:"userInput"`  // 用户输入原文
+	Normalized string `json:"normalized"` // 归一化后的输入
 }
 
 // Grade 对用户答案判分。

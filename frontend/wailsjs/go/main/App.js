@@ -6,8 +6,16 @@ export function AddWord(arg1, arg2, arg3, arg4) {
   return window['go']['main']['App']['AddWord'](arg1, arg2, arg3, arg4);
 }
 
+export function CloseSettingsWindow() {
+  return window['go']['main']['App']['CloseSettingsWindow']();
+}
+
 export function DeleteWord(arg1) {
   return window['go']['main']['App']['DeleteWord'](arg1);
+}
+
+export function DockPet() {
+  return window['go']['main']['App']['DockPet']();
 }
 
 export function GetConfig() {
@@ -16,6 +24,10 @@ export function GetConfig() {
 
 export function GetStats() {
   return window['go']['main']['App']['GetStats']();
+}
+
+export function GetWindowMode() {
+  return window['go']['main']['App']['GetWindowMode']();
 }
 
 export function GetWordDetail(arg1) {
@@ -28,6 +40,18 @@ export function ImportWords(arg1) {
 
 export function ListWords() {
   return window['go']['main']['App']['ListWords']();
+}
+
+export function OpenSettings() {
+  return window['go']['main']['App']['OpenSettings']();
+}
+
+export function QuizDismissed() {
+  return window['go']['main']['App']['QuizDismissed']();
+}
+
+export function RequestQuiz() {
+  return window['go']['main']['App']['RequestQuiz']();
 }
 
 export function SetClickThrough(arg1) {
@@ -44,10 +68,6 @@ export function SkipCurrent() {
 
 export function SubmitAnswer(arg1) {
   return window['go']['main']['App']['SubmitAnswer'](arg1);
-}
-
-export function TriggerNow() {
-  return window['go']['main']['App']['TriggerNow']();
 }
 
 export function UpdatePetRect(arg1, arg2, arg3, arg4) {

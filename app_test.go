@@ -1,7 +1,11 @@
 package main
 
 import (
+	"encoding/json"
+	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"testing"
 
 	"pet-vocab/internal/scheduler"
@@ -45,6 +49,18 @@ func TestQuizLoop(t *testing.T) {
 	res := a.SubmitAnswer("苹果")
 	if !res.Correct {
 		t.Fatalf("答案应判对: %+v", res)
+	}
+	// Wails 前端通过 result.correct / result.matched 读取结果，这里确认序列化后的字段名。
+	raw, err := json.Marshal(res)
+	if err != nil {
+		t.Fatalf("序列化判分结果失败: %v", err)
+	}
+	var resultJSON map[string]interface{}
+	if err := json.Unmarshal(raw, &resultJSON); err != nil {
+		t.Fatalf("解析判分结果失败: %v", err)
+	}
+	if resultJSON["correct"] != true || resultJSON["matched"] != "苹果" {
+		t.Fatalf("判分结果 JSON 字段不符合前端预期: %s", raw)
 	}
 	if a.pending != nil {
 		t.Fatal("提交答案后 pending 应清空")
@@ -97,5 +113,60 @@ func TestConfigValidationAndPersistence(t *testing.T) {
 	got := b.loadConfig()
 	if got != cfg {
 		t.Fatalf("重载配置 = %+v, want %+v", got, cfg)
+	}
+}
+
+func TestSettingsProcessSharesConfigWithPet(t *testing.T) {
+	pet, st := newTestApp(t)
+	settings := &App{store: &storeWrap{st}, settingsOnly: true, cfg: scheduler.DefaultConfig()}
+
+	if settings.GetWindowMode() != "settings" || pet.GetWindowMode() != "pet" {
+		t.Fatal("窗口模式返回值不正确")
+	}
+
+	cfg := scheduler.Config{Enabled: true, IntervalMin: 7, ActiveStart: 1, ActiveEnd: 23, DailyMax: 3}
+	if err := settings.SetConfig(cfg); err != nil {
+		t.Fatalf("设置窗口保存配置失败: %v", err)
+	}
+	if pet.cfg == cfg {
+		t.Fatal("设置窗口保存后，桌宠进程在轮询前不应自己变配置")
+	}
+	pet.syncConfigFromStore()
+	if pet.cfg != cfg {
+		t.Fatalf("桌宠进程同步后配置 = %+v, want %+v", pet.cfg, cfg)
+	}
+
+	// 手动抽查请求通过 settings 表传递
+	if err := settings.RequestQuiz(); err != nil {
+		t.Fatalf("发送手动抽查请求失败: %v", err)
+	}
+	seq, err := pet.store.GetSetting(manualTriggerKey)
+	if err != nil || seq == "" {
+		t.Fatalf("手动抽查请求未写入: seq=%q err=%v", seq, err)
+	}
+}
+
+func TestSettingsChildEnv(t *testing.T) {
+	t.Setenv("devserver", "localhost:34115")
+	t.Setenv("PETVOCAB_MODE", "pet")
+	t.Setenv("PETVOCAB_PARENT_PID", "1")
+
+	env := settingsChildEnv()
+	foundMode, foundPID := false, false
+	for _, kv := range env {
+		parts := strings.SplitN(kv, "=", 2)
+		key := strings.ToUpper(parts[0])
+		if key == "DEVSERVER" {
+			t.Fatalf("子进程环境不应包含 devserver: %q", kv)
+		}
+		if key == "PETVOCAB_MODE" && len(parts) == 2 && parts[1] == "settings" {
+			foundMode = true
+		}
+		if key == "PETVOCAB_PARENT_PID" && len(parts) == 2 && parts[1] == strconv.Itoa(os.Getpid()) {
+			foundPID = true
+		}
+	}
+	if !foundMode || !foundPID {
+		t.Fatalf("子进程环境缺少模式或父进程 PID: mode=%v pid=%v", foundMode, foundPID)
 	}
 }

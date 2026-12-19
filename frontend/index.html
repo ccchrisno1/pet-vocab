@@ -4,7 +4,18 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>PetVocab</title>
-  <link rel="stylesheet" href="src/style.css" />
+  <!--
+    桌宠和设置页共用这个入口，但运行在各自的窗口里：
+    · 桌宠窗口（PETVOCAB_MODE 未设置）→ 加载 style.css + pet.js
+    · 设置窗口（PETVOCAB_MODE=settings）→ 加载 settings.css + settings.js
+    具体模式由后端 GetWindowMode() 告知。
+  -->
+  <style>
+    html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: transparent; }
+    body.mode-settings { background: #fff; }
+    #app { visibility: hidden; }
+    body.ready #app { visibility: visible; }
+  </style>
 </head>
 <!--
   body 上的 class="debug" 是调试边框总开关：
@@ -50,38 +61,156 @@
       <div id="detailBox" class="detail-box hidden"></div>
     </div>
 
-    <!-- 右键/托盘唤出的设置面板：默认隐藏 -->
-    <div id="settings" class="settings hidden">
-      <h3>抽查设置</h3>
-      <label>启用 <input type="checkbox" id="cfgEnabled" /></label>
-      <label>间隔(分钟) <input type="number" id="cfgInterval" min="1" max="1440" /></label>
-      <label>活跃起始 <input type="number" id="cfgStart" min="0" max="23" /></label>
-      <label>活跃结束 <input type="number" id="cfgEnd" min="0" max="24" /></label>
-      <label>每日上限 <input type="number" id="cfgMax" min="0" max="1000" /></label>
-      <div class="settings__hint">到点只检查“到期”的单词：新词立即可考，答对后按 SM-2 排到之后复习（如 1 天后）。结束填 24 表示到当天结束；起始大于结束表示跨午夜。</div>
-      <div class="settings__stats" id="statsBox"></div>
-      <div class="settings__actions">
-        <button id="btnSaveCfg" class="btn btn--primary">保存</button>
-        <button id="btnTriggerNow" class="btn btn--tiny">立即抽查</button>
-        <button id="btnCloseCfg" class="btn btn--ghost">关闭</button>
+    <!-- 右键宠物唤出的设置面板：默认隐藏。打开时后端会把窗口放大并居中，关闭后恢复 -->
+    <div id="settings" class="settings hidden" role="dialog" aria-label="PetVocab 设置">
+      <header class="settings__header">
+        <div class="settings__brand">
+          <span class="settings__logo">🐱</span>
+          <div>
+            <h2>PetVocab 设置</h2>
+            <p class="settings__subtitle">安排科学复习，管理你的单词库</p>
+          </div>
+        </div>
+        <button id="btnCloseCfg" class="icon-btn" title="关闭设置" aria-label="关闭设置">×</button>
+      </header>
+
+      <nav class="settings__tabs" role="tablist" aria-label="设置分类">
+        <button class="tab is-active" data-tab="plan" role="tab" aria-selected="true">抽查计划</button>
+        <button class="tab" data-tab="words" role="tab" aria-selected="false">单词库 <span class="tab__badge" id="wordCount">0</span></button>
+        <button class="tab" data-tab="add" role="tab" aria-selected="false">添加单词</button>
+      </nav>
+
+      <div class="settings__body" id="settingsBody">
+        <!-- Tab 1：抽查计划 -->
+        <section class="tab-panel" data-panel="plan" role="tabpanel">
+          <div class="panel-head">
+            <h3>抽查计划</h3>
+            <p class="panel-head__hint">到点只检查“到期”的单词：新词立即可考，答对后按 SM-2 排到之后复习（第一次为 1 天后）。</p>
+          </div>
+
+          <div class="stats" id="statsBox"></div>
+
+          <div class="cfg-grid">
+            <label class="cfg-item cfg-item--switch">
+              <span class="cfg-item__title">启用定时抽查</span>
+              <input type="checkbox" id="cfgEnabled" class="switch" />
+            </label>
+            <label class="cfg-item">
+              <span class="cfg-item__title">检查间隔</span>
+              <span class="cfg-item__control">
+                <input type="number" id="cfgInterval" min="1" max="1440" />
+                <span class="unit">分钟</span>
+              </span>
+            </label>
+            <div class="cfg-item">
+              <span class="cfg-item__title">活跃时段</span>
+              <span class="cfg-item__control">
+                <input type="number" id="cfgStart" min="0" max="23" />
+                <span class="unit">点</span>
+                <span class="range-sep">—</span>
+                <input type="number" id="cfgEnd" min="0" max="24" />
+                <span class="unit">点</span>
+              </span>
+            </div>
+            <label class="cfg-item">
+              <span class="cfg-item__title">每日上限</span>
+              <span class="cfg-item__control">
+                <input type="number" id="cfgMax" min="0" max="1000" />
+                <span class="unit">次（0 = 不限）</span>
+              </span>
+            </label>
+          </div>
+          <p class="settings__hint">结束时间填 24 表示到当天结束；起始大于结束表示跨午夜（例如 22 — 6）。</p>
+
+          <div class="settings__actions">
+            <button id="btnSaveCfg" class="btn btn--primary btn--lg">保存设置</button>
+            <button id="btnTriggerNow" class="btn btn--soft btn--lg">立即抽查</button>
+          </div>
+        </section>
+
+        <!-- Tab 2：单词库 -->
+        <section class="tab-panel hidden" data-panel="words" role="tabpanel">
+          <div class="panel-head panel-head--row">
+            <div>
+              <h3>当前词库</h3>
+              <p class="panel-head__hint">共 <span id="wordCountText">0</span> 个单词，按字母顺序排列。</p>
+            </div>
+            <button id="btnGoAdd" class="btn btn--primary">＋ 添加单词</button>
+          </div>
+          <div id="wordList" class="word-list"></div>
+        </section>
+
+        <!-- Tab 3：添加单词 -->
+        <section class="tab-panel hidden" data-panel="add" role="tabpanel">
+          <div class="panel-head">
+            <h3>添加单词</h3>
+            <p class="panel-head__hint">新添加的单词立即可考；同名再次添加会更新释义，但不会清空记忆进度。</p>
+          </div>
+          <div class="word-form">
+            <div class="form-grid">
+              <label class="form-field">
+                <span class="form-field__label">单词 <em>*</em></span>
+                <input id="newWord" type="text" placeholder="例如 resilient" autocomplete="off" />
+              </label>
+              <label class="form-field">
+                <span class="form-field__label">词性</span>
+                <input id="newPos" type="text" placeholder="例如 adj.（可选）" autocomplete="off" />
+              </label>
+              <label class="form-field form-field--full">
+                <span class="form-field__label">可接受释义 <em>*</em></span>
+                <input id="newAccepted" type="text" placeholder="例如 有弹性的 / 适应力强的（多个用 / 或逗号分隔）" autocomplete="off" />
+              </label>
+              <label class="form-field form-field--full">
+                <span class="form-field__label">详情 / 例句</span>
+                <textarea id="newDetail" rows="4" placeholder="可选，答错时“看详情”会展示"></textarea>
+              </label>
+            </div>
+            <div class="settings__actions">
+              <button id="btnAddWord" class="btn btn--primary btn--lg">添加到词库</button>
+            </div>
+          </div>
+        </section>
       </div>
 
-      <div class="settings__divider"></div>
-
-      <h3>单词库 <span class="settings__count" id="wordCount"></span></h3>
-      <div id="wordList" class="word-list"></div>
-
-      <h3>添加单词</h3>
-      <div class="word-form">
-        <input id="newWord" type="text" placeholder="单词，如 resilient" autocomplete="off" />
-        <input id="newAccepted" type="text" placeholder="释义，多个用 / 或逗号分隔" autocomplete="off" />
-        <input id="newPos" type="text" placeholder="词性（可选），如 adj." autocomplete="off" />
-        <textarea id="newDetail" rows="2" placeholder="例句/详情（可选）"></textarea>
-        <button id="btnAddWord" class="btn btn--primary">添加单词</button>
-      </div>
+      <div id="settingsToast" class="settings__toast hidden" role="status"></div>
     </div>
   </div>
 
-  <script src="src/main.js"></script>
+  <script>
+    (async function bootstrap() {
+      const App = window.go && window.go.main && window.go.main.App;
+      let mode = 'pet';
+      try {
+        if (App && App.GetWindowMode) mode = await App.GetWindowMode();
+      } catch (err) {
+        console.warn('读取窗口模式失败，按桌宠模式启动', err);
+      }
+
+      const settingsMode = mode === 'settings';
+      document.title = settingsMode ? 'PetVocab 设置' : 'PetVocab';
+      document.body.classList.add(settingsMode ? 'mode-settings' : 'mode-pet');
+
+      // 另一个窗口模式才需要的节点直接移除，避免两套逻辑互相干扰
+      if (settingsMode) {
+        document.getElementById('pet')?.remove();
+        document.getElementById('quizCard')?.remove();
+        document.getElementById('settings')?.classList.remove('hidden');
+      } else {
+        document.getElementById('settings')?.remove();
+      }
+
+      const link = document.createElement('link');
+      link.rel = 'stylesheet';
+      link.href = settingsMode ? 'src/settings.css' : 'src/style.css';
+      link.onload = () => document.body.classList.add('ready');
+      link.onerror = () => document.body.classList.add('ready');
+      document.head.appendChild(link);
+
+      const script = document.createElement('script');
+      script.src = settingsMode ? 'src/settings.js' : 'src/pet.js';
+      script.onerror = () => console.error('前端脚本加载失败: ' + script.src);
+      document.body.appendChild(script);
+    })();
+  </script>
 </body>
 </html>
