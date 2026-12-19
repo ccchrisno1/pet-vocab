@@ -68,6 +68,28 @@ export namespace storage {
 	        this.mastered = source["mastered"];
 	    }
 	}
+	export class WordItem {
+	    word: string;
+	    accepted: string[];
+	    pos: string;
+	    detail: string;
+	    dueAt: number;
+	    repetitions: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new WordItem(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.word = source["word"];
+	        this.accepted = source["accepted"];
+	        this.pos = source["pos"];
+	        this.detail = source["detail"];
+	        this.dueAt = source["dueAt"];
+	        this.repetitions = source["repetitions"];
+	    }
+	}
 
 }
 

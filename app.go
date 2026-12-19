@@ -3,11 +3,14 @@ package main
 import (
 	"context"
 	"encoding/csv"
-	"log"
+	"encoding/json"
+	"fmt"
 	"os"
 	"strings"
 	"sync"
+	"time"
 
+	"pet-vocab/internal/logging"
 	"pet-vocab/internal/platform"
 	"pet-vocab/internal/scheduler"
 	"pet-vocab/internal/scoring"
@@ -15,6 +18,12 @@ import (
 	"pet-vocab/internal/storage"
 
 	"github.com/wailsapp/wails/v2/pkg/runtime"
+)
+
+const (
+	dbPath             = "pet-vocab.db"
+	schedulerConfigKey = "scheduler_config"
+	skipPostpone       = 10 * time.Minute // 点"稍后"后推迟多久再考
 )
 
 // App 是 Wails 后端主结构，所有方法都会暴露给前端调用。
@@ -41,25 +50,23 @@ func NewApp() *App {
 func (a *App) startup(ctx context.Context) {
 	a.ctx = ctx
 
-	dbPath := "pet-vocab.db"
 	st, err := storage.Open(dbPath)
 	if err != nil {
-		log.Fatalf("打开数据库失败: %v", err)
+		logging.Fatalf("打开数据库失败: %v", err)
 	}
 	a.store = &storeWrap{st}
 
-	// 读取/初始化配置
-	a.cfg = scheduler.DefaultConfig()
+	// 读取已保存的配置，首次运行时使用默认配置
+	a.cfg = a.loadConfig()
 
 	// 建调度器：到点触发抽查 -> 通知前端
-	a.scheduler = scheduler.New(a.cfg, func() {
-		a.triggerQuiz()
-	})
+	a.scheduler = scheduler.New(a.cfg, a.triggerQuiz)
 	if a.cfg.Enabled {
 		a.scheduler.Start()
 	}
 
-	log.Println("PetVocab 后端已启动")
+	logging.Infof("PetVocab 后端已启动，数据库=%s，配置: enabled=%v interval=%d分钟 活跃=%d-%d 每日上限=%d",
+		dbPath, a.cfg.Enabled, a.cfg.IntervalMin, a.cfg.ActiveStart, a.cfg.ActiveEnd, a.cfg.DailyMax)
 }
 
 func (a *App) shutdown(ctx context.Context) {
@@ -69,6 +76,52 @@ func (a *App) shutdown(ctx context.Context) {
 	if a.store != nil {
 		a.store.Close()
 	}
+	logging.Infof("PetVocab 后端已关闭")
+}
+
+// loadConfig 从数据库读取调度配置；读取失败或配置非法时回退默认配置。
+func (a *App) loadConfig() scheduler.Config {
+	cfg := scheduler.DefaultConfig()
+	raw, err := a.store.GetSetting(schedulerConfigKey)
+	if err != nil {
+		logging.Warnf("读取调度配置失败，使用默认配置: %v", err)
+		return cfg
+	}
+	if strings.TrimSpace(raw) == "" {
+		return cfg
+	}
+	var saved scheduler.Config
+	if err := json.Unmarshal([]byte(raw), &saved); err != nil {
+		logging.Warnf("解析调度配置失败，使用默认配置: %v", err)
+		return cfg
+	}
+	if err := validateConfig(saved); err != nil {
+		logging.Warnf("已保存的调度配置无效（%v），使用默认配置", err)
+		return cfg
+	}
+	logging.Infof("已加载持久化调度配置: enabled=%v interval=%d分钟 活跃=%d-%d 每日上限=%d",
+		saved.Enabled, saved.IntervalMin, saved.ActiveStart, saved.ActiveEnd, saved.DailyMax)
+	return saved
+}
+
+// validateConfig 校验调度配置。
+func validateConfig(cfg scheduler.Config) error {
+	if cfg.IntervalMin < 1 {
+		return fmt.Errorf("抽查间隔至少为 1 分钟")
+	}
+	if cfg.ActiveStart < 0 || cfg.ActiveStart > 23 {
+		return fmt.Errorf("活跃起始小时必须在 0-23 之间")
+	}
+	if cfg.ActiveEnd < 0 || cfg.ActiveEnd > 24 {
+		return fmt.Errorf("活跃结束小时必须在 0-24 之间")
+	}
+	if cfg.ActiveStart == cfg.ActiveEnd {
+		return fmt.Errorf("活跃起始和结束时间不能相同")
+	}
+	if cfg.DailyMax < 0 {
+		return fmt.Errorf("每日上限不能为负数")
+	}
+	return nil
 }
 
 // --- 前端可见 API ---
@@ -80,28 +133,57 @@ type QuizPayload struct {
 	Detail string `json:"detail"` // 答错时"看详情"用
 }
 
-// triggerQuiz 找一张到期卡，推给前端弹卡。无到期词时静默跳过。
-func (a *App) triggerQuiz() {
+// triggerQuiz 找一张到期卡，推给前端弹卡。
+// 返回 true 表示确实弹出了测验卡；没有到期词、已有卡片未完成或出错时返回 false。
+func (a *App) triggerQuiz() bool {
+	if a.store == nil {
+		return false
+	}
 	cards, err := a.store.DueCards()
-	if err != nil || len(cards) == 0 {
-		log.Println("暂无到期单词，本次跳过")
-		return
+	if err != nil {
+		logging.Warnf("查询到期单词失败: %v", err)
+		return false
+	}
+	if len(cards) == 0 {
+		logging.Debugf("暂无到期单词，本次跳过")
+		return false
+	}
+
+	a.mu.Lock()
+	if a.pending != nil {
+		pendingWord := a.pending.Word
+		a.mu.Unlock()
+		logging.Debugf("上一张测验卡尚未完成（%s），本次跳过", pendingWord)
+		return false
 	}
 	card := cards[0]
-	a.mu.Lock()
 	a.pending = card
 	a.mu.Unlock()
 
-	entry, _ := a.store.GetWord(card.Word)
+	entry, err := a.store.GetWord(card.Word)
+	if err != nil {
+		logging.Warnf("读取单词 %s 失败: %v", card.Word, err)
+	}
 	pos, detail := "", ""
 	if entry != nil {
 		pos = entry.Pos
 		detail = entry.Detail
 	}
 	// 让前端：宠物跑出来 + 弹测验卡
-	runtime.EventsEmit(a.ctx, "quiz:show", QuizPayload{
-		Word: card.Word, Pos: pos, Detail: detail,
-	})
+	if a.ctx != nil {
+		runtime.EventsEmit(a.ctx, "quiz:show", QuizPayload{
+			Word: card.Word, Pos: pos, Detail: detail,
+		})
+	}
+	logging.Infof("抽查: 弹出单词 %s（当前到期 %d 个）", card.Word, len(cards))
+	return true
+}
+
+// TriggerNow 手动触发一次抽查（忽略调度时段与每日上限，但仍只抽取到期单词）。
+// 用于设置页的"立即抽查"按钮，返回是否弹出了测验卡。
+func (a *App) TriggerNow() bool {
+	logging.Infof("用户手动触发抽查")
+	return a.triggerQuiz()
 }
 
 // SubmitAnswer 前端收到用户输入的释义后调用，返回判分与情感反馈指令。
@@ -111,10 +193,14 @@ func (a *App) SubmitAnswer(userInput string) scoring.Result {
 	a.mu.Unlock()
 
 	if card == nil {
+		logging.Debugf("SubmitAnswer: 当前没有待判分的单词")
 		return scoring.Result{Correct: false, Quality: 0, Matched: ""}
 	}
 
-	entry, _ := a.store.GetWord(card.Word)
+	entry, err := a.store.GetWord(card.Word)
+	if err != nil {
+		logging.Warnf("读取单词 %s 失败: %v", card.Word, err)
+	}
 	accepted := []string{}
 	if entry != nil {
 		accepted = entry.Accepted
@@ -124,24 +210,39 @@ func (a *App) SubmitAnswer(userInput string) scoring.Result {
 
 	// 用质量分更新记忆卡
 	card.Review(result.Quality)
-	a.store.SaveCard(card)
+	if err := a.store.SaveCard(card); err != nil {
+		logging.Warnf("保存单词 %s 的记忆卡失败: %v", card.Word, err)
+	}
 
 	// 清空 pending
 	a.mu.Lock()
 	a.pending = nil
 	a.mu.Unlock()
 
-	log.Printf("判分: word=%s quality=%d correct=%v mastery=%d",
+	logging.Infof("判分: word=%s quality=%d correct=%v mastery=%d",
 		card.Word, result.Quality, result.Correct, card.MasteryLevel())
 	return result
 }
 
-// AddWord 用户手动添加一个生词。
+// AddWord 用户手动添加一个生词。acceptedCSV 可用 , 、 ， 或 / 分隔多个释义。
 func (a *App) AddWord(word, acceptedCSV, pos, detail string) error {
+	word = strings.TrimSpace(word)
+	if word == "" {
+		return fmt.Errorf("单词不能为空")
+	}
 	accepted := splitCSV(acceptedCSV)
-	return a.store.UpsertWord(storage.WordEntry{
-		Word: word, Accepted: accepted, Pos: pos, Detail: detail,
+	if len(accepted) == 0 {
+		return fmt.Errorf("请至少填写一个可接受的中文释义")
+	}
+	err := a.store.UpsertWord(storage.WordEntry{
+		Word: word, Accepted: accepted, Pos: strings.TrimSpace(pos), Detail: strings.TrimSpace(detail),
 	})
+	if err != nil {
+		logging.Warnf("添加单词 %s 失败: %v", word, err)
+		return err
+	}
+	logging.Infof("已添加/更新单词: %s", word)
+	return nil
 }
 
 // ImportWords 从 CSV 批量导入生词。CSV 格式：word,accepted(用/分隔同义词),pos,detail
@@ -166,9 +267,10 @@ func (a *App) ImportWords(csvPath string) (int, error) {
 		if word == "" {
 			continue
 		}
-		accepted := strings.Split(row[1], "/")
-		for j := range accepted {
-			accepted[j] = strings.TrimSpace(accepted[j])
+		accepted := splitCSV(row[1])
+		if len(accepted) == 0 {
+			logging.Warnf("导入跳过 %s: 没有释义", word)
+			continue
 		}
 		pos, detail := "", ""
 		if len(row) > 2 {
@@ -178,12 +280,46 @@ func (a *App) ImportWords(csvPath string) (int, error) {
 			detail = strings.TrimSpace(row[3])
 		}
 		if err := a.store.UpsertWord(storage.WordEntry{Word: word, Accepted: accepted, Pos: pos, Detail: detail}); err != nil {
-			log.Printf("导入 %s 失败: %v", word, err)
+			logging.Warnf("导入 %s 失败: %v", word, err)
 			continue
 		}
 		count++
 	}
+	logging.Infof("CSV 导入完成: 成功 %d 个（%s）", count, csvPath)
 	return count, nil
+}
+
+// ListWords 返回当前词库（含到期时间），供设置页展示。
+func (a *App) ListWords() ([]storage.WordItem, error) {
+	if a.store == nil {
+		return []storage.WordItem{}, nil
+	}
+	return a.store.ListWords()
+}
+
+// DeleteWord 删除一个单词及其记忆卡。若它正在被抽查，会清空当前卡并通知前端收起。
+func (a *App) DeleteWord(word string) error {
+	word = strings.TrimSpace(word)
+	if word == "" {
+		return fmt.Errorf("单词不能为空")
+	}
+	if err := a.store.DeleteWord(word); err != nil {
+		logging.Warnf("删除单词 %s 失败: %v", word, err)
+		return err
+	}
+
+	a.mu.Lock()
+	wasPending := a.pending != nil && a.pending.Word == word
+	if wasPending {
+		a.pending = nil
+	}
+	a.mu.Unlock()
+
+	if wasPending && a.ctx != nil {
+		runtime.EventsEmit(a.ctx, "quiz:cancel")
+	}
+	logging.Infof("已删除单词: %s", word)
+	return nil
 }
 
 // GetStats 返回学习统计。
@@ -202,15 +338,35 @@ func (a *App) GetWordDetail(word string) (string, error) {
 
 // GetConfig 返回当前调度配置。
 func (a *App) GetConfig() scheduler.Config {
+	a.mu.Lock()
+	defer a.mu.Unlock()
 	return a.cfg
 }
 
-// SetConfig 更新调度配置并热生效。
-func (a *App) SetConfig(cfg scheduler.Config) {
+// SetConfig 校验并持久化调度配置，然后热生效。
+func (a *App) SetConfig(cfg scheduler.Config) error {
+	if err := validateConfig(cfg); err != nil {
+		return err
+	}
+	raw, err := json.Marshal(cfg)
+	if err != nil {
+		return err
+	}
+	if err := a.store.SetSetting(schedulerConfigKey, string(raw)); err != nil {
+		logging.Warnf("保存调度配置失败: %v", err)
+		return fmt.Errorf("保存配置失败: %w", err)
+	}
+
+	a.mu.Lock()
 	a.cfg = cfg
+	a.mu.Unlock()
+
 	if a.scheduler != nil {
 		a.scheduler.UpdateConfig(cfg)
 	}
+	logging.Infof("调度配置已保存: enabled=%v interval=%d分钟 活跃=%d-%d 每日上限=%d",
+		cfg.Enabled, cfg.IntervalMin, cfg.ActiveStart, cfg.ActiveEnd, cfg.DailyMax)
+	return nil
 }
 
 // SetClickThrough 切换窗口鼠标交互模式。
@@ -258,22 +414,31 @@ func (a *App) onPetTapped() {
 	}
 }
 
-// SkipCurrent 用户点"跳过/稍后"，把当前词推迟一点再考，不判分。
+// SkipCurrent 用户点"跳过/稍后"，把当前词推迟一会儿再考，不判分。
 func (a *App) SkipCurrent() {
 	a.mu.Lock()
 	card := a.pending
 	a.pending = nil
 	a.mu.Unlock()
 	if card != nil {
-		// 推迟10分钟再考，不算答错
-		card.DueAt = card.DueAt.Add(0) // 保持原到期，稍后可由调度再取
-		a.store.SaveCard(card)
+		// 推迟 10 分钟再考，不算答错，也不改 SM-2 间隔
+		card.DueAt = time.Now().Add(skipPostpone)
+		if err := a.store.SaveCard(card); err != nil {
+			logging.Warnf("保存单词 %s 的记忆卡失败: %v", card.Word, err)
+		}
+		logging.Infof("跳过本次抽查: %s（推迟到 %s）", card.Word, card.DueAt.Format("15:04:05"))
 	}
 }
 
 func splitCSV(s string) []string {
-	parts := strings.Split(s, ",")
-	out := []string{}
+	parts := strings.FieldsFunc(s, func(r rune) bool {
+		switch r {
+		case ',', '，', '/':
+			return true
+		}
+		return false
+	})
+	out := make([]string, 0, len(parts))
 	for _, p := range parts {
 		if t := strings.TrimSpace(p); t != "" {
 			out = append(out, t)

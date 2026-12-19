@@ -6,6 +6,10 @@ export function AddWord(arg1, arg2, arg3, arg4) {
   return window['go']['main']['App']['AddWord'](arg1, arg2, arg3, arg4);
 }
 
+export function DeleteWord(arg1) {
+  return window['go']['main']['App']['DeleteWord'](arg1);
+}
+
 export function GetConfig() {
   return window['go']['main']['App']['GetConfig']();
 }
@@ -22,6 +26,10 @@ export function ImportWords(arg1) {
   return window['go']['main']['App']['ImportWords'](arg1);
 }
 
+export function ListWords() {
+  return window['go']['main']['App']['ListWords']();
+}
+
 export function SetClickThrough(arg1) {
   return window['go']['main']['App']['SetClickThrough'](arg1);
 }
@@ -36,6 +44,10 @@ export function SkipCurrent() {
 
 export function SubmitAnswer(arg1) {
   return window['go']['main']['App']['SubmitAnswer'](arg1);
+}
+
+export function TriggerNow() {
+  return window['go']['main']['App']['TriggerNow']();
 }
 
 export function UpdatePetRect(arg1, arg2, arg3, arg4) {

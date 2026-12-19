@@ -74,7 +74,7 @@ func uintPtrFromInt32(v int32) uintptr { return uintptr(v) }
 func findWindowByTitle(title string) uintptr {
 	t, err := syscall.UTF16PtrFromString(title)
 	if err != nil {
-		logf("findWindowByTitle: UTF16PtrFromString 失败: %v", err)
+		logWarnf("findWindowByTitle: UTF16PtrFromString 失败: %v", err)
 		return 0
 	}
 	h, _, _ := procFindWindowW.Call(0, uintptr(unsafe.Pointer(t)))
@@ -82,7 +82,28 @@ func findWindowByTitle(title string) uintptr {
 	return h
 }
 
-func MainWindowHandle() uintptr { return findWindowByTitle("PetVocab") }
+var (
+	hwndMu     sync.Mutex
+	cachedHwnd uintptr
+)
+
+// MainWindowHandle 返回主窗口句柄。窗口句柄在进程生命周期内不变，
+// 这里做一次缓存，避免前端每 150ms 上报宠物矩形时反复 FindWindow。
+func MainWindowHandle() uintptr {
+	hwndMu.Lock()
+	h := cachedHwnd
+	hwndMu.Unlock()
+	if h != 0 {
+		return h
+	}
+	h = findWindowByTitle("PetVocab")
+	if h != 0 {
+		hwndMu.Lock()
+		cachedHwnd = h
+		hwndMu.Unlock()
+	}
+	return h
+}
 
 func GetDPIScale(hwnd uintptr) float64 {
 	if hwnd == 0 {
@@ -125,16 +146,16 @@ var (
 	interactRunning bool
 
 	// 拖动/点击状态（仅在轮询 goroutine 内读写，无需加锁）
-	pressArmed   bool
-	dragActive   bool
-	pressStart   point
-	dragLastCur  point
-	logTickN     int
+	pressArmed  bool
+	dragActive  bool
+	pressStart  point
+	dragLastCur point
+	logTickN    int
 )
 
 // EnableHitTest 开启“宠物可点可拖 + 透明区跨进程穿透 + 小手光标”模式（闲置态）。
 func EnableHitTest(hwnd uintptr, onClick func(), _ /*onDrag 预留*/ func()) {
-	logf("=== EnableHitTest 调用, 传入 hwnd=0x%X ===", hwnd)
+	logInfof("=== EnableHitTest 调用, 传入 hwnd=0x%X ===", hwnd)
 	hitMu.Lock()
 	clickCb = onClick
 	hitMu.Unlock()
@@ -143,7 +164,7 @@ func EnableHitTest(hwnd uintptr, onClick func(), _ /*onDrag 预留*/ func()) {
 		hwnd = MainWindowHandle()
 	}
 	if hwnd == 0 {
-		logf("EnableHitTest: ❌ hwnd=0，找不到窗口，直接返回（穿透/点击都不会工作）")
+		logWarnf("EnableHitTest: ❌ hwnd=0，找不到窗口，直接返回（穿透/点击都不会工作）")
 		return
 	}
 
@@ -166,7 +187,7 @@ func EnableHitTest(hwnd uintptr, onClick func(), _ /*onDrag 预留*/ func()) {
 	if !already {
 		cb := syscall.NewCallback(petWndProc)
 		r, _, _ := procSetWindowLongPtrW.Call(hwnd, uintPtrFromInt32(gwlWndProc), cb)
-		logf("EnableHitTest: 子类化窗口过程，原 WNDPROC=0x%X（新回调=0x%X）", uintptr(r), cb)
+		logInfof("EnableHitTest: 子类化窗口过程，原 WNDPROC=0x%X（新回调=0x%X）", uintptr(r), cb)
 		hitMu.Lock()
 		origProc = uintptr(r)
 		subclassed = true
@@ -176,12 +197,12 @@ func EnableHitTest(hwnd uintptr, onClick func(), _ /*onDrag 预留*/ func()) {
 	}
 
 	startInteractWatcher(hwnd)
-	logf("EnableHitTest: 完成，日志文件路径=%s", LogPath())
+	logInfof("EnableHitTest: 完成，日志文件路径=%s", LogPath())
 }
 
 // DisableHitTest 关闭命中测试，恢复整窗可交互（弹测验卡/设置时调用）。
 func DisableHitTest() {
-	logf("=== DisableHitTest 调用 ===")
+	logInfof("=== DisableHitTest 调用 ===")
 	stopInteractWatcher()
 
 	hwnd := MainWindowHandle()
@@ -216,7 +237,7 @@ func UpdatePetRect(r Rect) {
 	petRect = r
 	rectValid = true
 	hitMu.Unlock()
-	logf("UpdatePetRect: 宠物矩形 L=%d T=%d R=%d B=%d (宽%d 高%d)", r.Left, r.Top, r.Right, r.Bottom, r.Right-r.Left, r.Bottom-r.Top)
+	logTracef("UpdatePetRect: 宠物矩形 L=%d T=%d R=%d B=%d (宽%d 高%d)", r.Left, r.Top, r.Right, r.Bottom, r.Right-r.Left, r.Bottom-r.Top)
 }
 
 // petRectScreen 把前端上报的“客户区坐标”宠物矩形，换算成“屏幕坐标”矩形。
@@ -289,7 +310,7 @@ func startInteractWatcher(hwnd uintptr) {
 	dragActive = false
 	logTickN = 0
 	hitMu.Unlock()
-	logf("startInteractWatcher: 启动轮询 (间隔 %dms, hwnd=0x%X)", interactPollMs, hwnd)
+	logInfof("startInteractWatcher: 启动轮询 (间隔 %dms, hwnd=0x%X)", interactPollMs, hwnd)
 
 	go func() {
 		ticker := time.NewTicker(time.Duration(interactPollMs) * time.Millisecond)
@@ -376,7 +397,7 @@ func tickInteract(hwnd uintptr) {
 	if logTickN < 25 {
 		var wr Rect
 		procGetWindowRect.Call(hwnd, uintptr(unsafe.Pointer(&wr)))
-		logf("tick#%d: 光标=%d,%d 窗口=L%d T%d R%d B%d 宠物屏幕=L%d T%d R%d B%d over=%v down=%v pressArmed=%v drag=%v 穿透=%v",
+		logTracef("tick#%d: 光标=%d,%d 窗口=L%d T%d R%d B%d 宠物屏幕=L%d T%d R%d B%d over=%v down=%v pressArmed=%v drag=%v 穿透=%v",
 			logTickN, cp.X, cp.Y, wr.Left, wr.Top, wr.Right, wr.Bottom,
 			prs.Left, prs.Top, prs.Right, prs.Bottom, over, down, pressArmed, dragActive, lastTransparent)
 		logTickN++

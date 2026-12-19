@@ -2,46 +2,15 @@
 
 package platform
 
-import (
-	"fmt"
-	"os"
-	"path/filepath"
-	"sync"
-	"time"
-)
+import "pet-vocab/internal/logging"
 
-// 轻量文件日志：排查点击/拖动/穿透问题用。
-// 日志路径：%TEMP%/petvocab-clickthrough.log
-// 跑一次后把这个文件内容发出来即可定位问题。
+// 平台层日志统一走 internal/logging，按级别过滤。
+// 这些轻量包装保留原有调用风格，同时让调用点能明确表达日志级别。
 
-var (
-	logMu   sync.Mutex
-	logFile *os.File
-	logPath string
-)
-
-func init() {
-	logPath = filepath.Join(os.TempDir(), "petvocab-clickthrough.log")
-}
-
-func logf(format string, args ...interface{}) {
-	logMu.Lock()
-	defer logMu.Unlock()
-
-	if logFile == nil {
-		f, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
-		if err != nil {
-			return
-		}
-		logFile = f
-	}
-
-	ts := time.Now().Format("15:04:05.000")
-	line := fmt.Sprintf("[%s] %s\n", ts, fmt.Sprintf(format, args...))
-	logFile.WriteString(line)
-	// 同时打到 stderr（wails dev 终端可见）
-	fmt.Fprint(os.Stderr, line)
-}
+func logTracef(format string, args ...interface{}) { logging.Tracef(format, args...) }
+func logf(format string, args ...interface{})      { logging.Debugf(format, args...) }
+func logInfof(format string, args ...interface{})  { logging.Infof(format, args...) }
+func logWarnf(format string, args ...interface{})  { logging.Warnf(format, args...) }
 
 // LogPath 返回日志文件路径，方便前端/主程序展示给用户。
-func LogPath() string { return logPath }
+func LogPath() string { return logging.FilePath() }

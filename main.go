@@ -3,7 +3,10 @@ package main
 import (
 	"embed"
 	"io/fs"
-	"log"
+	"os"
+	"path/filepath"
+
+	"pet-vocab/internal/logging"
 
 	"github.com/wailsapp/wails/v2"
 	"github.com/wailsapp/wails/v2/pkg/options"
@@ -16,13 +19,21 @@ import (
 var frontendFS embed.FS
 
 func main() {
+	// 启用文件日志（%TEMP%/petvocab.log），级别由 PETVOCAB_LOG_LEVEL / loglevel / 构建模式决定。
+	logPath := filepath.Join(os.TempDir(), "petvocab.log")
+	if err := logging.EnableFile(logPath); err != nil {
+		logging.Warnf("启用日志文件失败: %v", err)
+	}
+	defer logging.Close()
+	logging.Infof("日志级别: %s，日志文件: %s", logging.GetLevel(), logging.FilePath())
+
 	app := NewApp()
 
 	// embed 的根是模块根目录，需把 FS 根切到 frontend 下，
 	// 让 Wails 能在 FS 根直接找到 index.html
 	assets, err := fs.Sub(frontendFS, "frontend")
 	if err != nil {
-		log.Fatalf("前端资源挂载失败: %v", err)
+		logging.Fatalf("前端资源挂载失败: %v", err)
 	}
 
 	err = wails.Run(&options.App{
@@ -54,6 +65,6 @@ func main() {
 	})
 
 	if err != nil {
-		log.Fatalf("启动失败: %v", err)
+		logging.Fatalf("启动失败: %v", err)
 	}
 }

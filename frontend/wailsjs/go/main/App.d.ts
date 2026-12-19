@@ -6,6 +6,8 @@ import {scoring} from '../models';
 
 export function AddWord(arg1:string,arg2:string,arg3:string,arg4:string):Promise<void>;
 
+export function DeleteWord(arg1:string):Promise<void>;
+
 export function GetConfig():Promise<scheduler.Config>;
 
 export function GetStats():Promise<storage.Stats>;
@@ -14,6 +16,8 @@ export function GetWordDetail(arg1:string):Promise<string>;
 
 export function ImportWords(arg1:string):Promise<number>;
 
+export function ListWords():Promise<Array<storage.WordItem>>;
+
 export function SetClickThrough(arg1:boolean):Promise<void>;
 
 export function SetConfig(arg1:scheduler.Config):Promise<void>;
@@ -21,5 +25,7 @@ export function SetConfig(arg1:scheduler.Config):Promise<void>;
 export function SkipCurrent():Promise<void>;
 
 export function SubmitAnswer(arg1:string):Promise<scoring.Result>;
+
+export function TriggerNow():Promise<boolean>;
 
 export function UpdatePetRect(arg1:number,arg2:number,arg3:number,arg4:number):Promise<void>;

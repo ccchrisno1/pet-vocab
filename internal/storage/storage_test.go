@@ -1,0 +1,107 @@
+package storage
+
+import (
+	"path/filepath"
+	"testing"
+)
+
+func TestSettingsPersistAcrossReopen(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "test.db")
+
+	st, err := Open(path)
+	if err != nil {
+		t.Fatalf("打开数据库失败: %v", err)
+	}
+	if err := st.SetSetting("scheduler_config", `{"enabled":true}`); err != nil {
+		t.Fatalf("写入设置失败: %v", err)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatalf("关闭数据库失败: %v", err)
+	}
+
+	st, err = Open(path)
+	if err != nil {
+		t.Fatalf("重新打开数据库失败: %v", err)
+	}
+	defer st.Close()
+
+	got, err := st.GetSetting("scheduler_config")
+	if err != nil {
+		t.Fatalf("读取设置失败: %v", err)
+	}
+	if got != `{"enabled":true}` {
+		t.Fatalf("设置值 = %q", got)
+	}
+	missing, err := st.GetSetting("not-exist")
+	if err != nil || missing != "" {
+		t.Fatalf("不存在的设置应返回空字符串，got=%q err=%v", missing, err)
+	}
+}
+
+func TestWordLifecycle(t *testing.T) {
+	st, err := Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatalf("打开数据库失败: %v", err)
+	}
+	defer st.Close()
+
+	entry := WordEntry{
+		Word:     "resilient",
+		Accepted: []string{"有弹性的", "适应力强的"},
+		Pos:      "adj.",
+		Detail:   "能从困难中快速恢复",
+	}
+	if err := st.UpsertWord(entry); err != nil {
+		t.Fatalf("添加单词失败: %v", err)
+	}
+
+	// 新词应有记忆卡且立即到期
+	card, err := st.GetCard("resilient")
+	if err != nil || card == nil {
+		t.Fatalf("新词应有记忆卡, card=%v err=%v", card, err)
+	}
+	if !card.IsDue() {
+		t.Fatalf("新词应立即到期，due=%v", card.DueAt)
+	}
+
+	items, err := st.ListWords()
+	if err != nil {
+		t.Fatalf("列出单词失败: %v", err)
+	}
+	if len(items) != 1 || items[0].Word != "resilient" {
+		t.Fatalf("词库列表不符合预期: %+v", items)
+	}
+	if len(items[0].Accepted) != 2 || items[0].DueAt == 0 {
+		t.Fatalf("列表项缺少释义或到期时间: %+v", items[0])
+	}
+
+	// 更新已有的词不应重置记忆卡
+	card.Repetitions = 3
+	if err := st.SaveCard(card); err != nil {
+		t.Fatalf("保存记忆卡失败: %v", err)
+	}
+	entry.Accepted = []string{"有弹性的"}
+	if err := st.UpsertWord(entry); err != nil {
+		t.Fatalf("更新单词失败: %v", err)
+	}
+	card2, err := st.GetCard("resilient")
+	if err != nil || card2 == nil || card2.Repetitions != 3 {
+		t.Fatalf("更新单词不应重置记忆卡: card=%+v err=%v", card2, err)
+	}
+
+	// 删除单词应同时删除记忆卡
+	if err := st.DeleteWord("resilient"); err != nil {
+		t.Fatalf("删除单词失败: %v", err)
+	}
+	items, err = st.ListWords()
+	if err != nil {
+		t.Fatalf("删除后列出单词失败: %v", err)
+	}
+	if len(items) != 0 {
+		t.Fatalf("删除后词库应为空: %+v", items)
+	}
+	card, err = st.GetCard("resilient")
+	if err != nil || card != nil {
+		t.Fatalf("删除后记忆卡应不存在: card=%v err=%v", card, err)
+	}
+}

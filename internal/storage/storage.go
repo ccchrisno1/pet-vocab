@@ -55,6 +55,10 @@ func (s *Store) migrate() error {
 			pos      TEXT NOT NULL,
 			detail   TEXT NOT NULL
 		)`,
+		`CREATE TABLE IF NOT EXISTS settings (
+			key   TEXT PRIMARY KEY,
+			value TEXT NOT NULL
+		)`,
 		`CREATE INDEX IF NOT EXISTS idx_cards_due ON cards(due_at)`,
 	}
 	for _, q := range stmts {
@@ -97,6 +101,82 @@ func (s *Store) GetWord(word string) (*WordEntry, error) {
 		return nil, err
 	}
 	return &WordEntry{Word: word, Accepted: splitAccepted(accepted), Pos: pos, Detail: detail}, nil
+}
+
+// WordItem 是词库列表项：词库信息 + 记忆卡状态（设置页展示用）。
+type WordItem struct {
+	Word        string   `json:"word"`
+	Accepted    []string `json:"accepted"`
+	Pos         string   `json:"pos"`
+	Detail      string   `json:"detail"`
+	DueAt       int64    `json:"dueAt"`       // 下次到期时间（Unix 秒），0 表示没有记忆卡
+	Repetitions int      `json:"repetitions"` // 连续答对次数
+}
+
+// ListWords 返回整个词库（附带到期时间），按单词字母序排列。
+func (s *Store) ListWords() ([]WordItem, error) {
+	rows, err := s.db.Query(
+		`SELECT d.word, d.accepted, d.pos, d.detail,
+		        COALESCE(c.due_at, 0), COALESCE(c.repetitions, 0)
+		   FROM dictionary d
+		   LEFT JOIN cards c ON c.word = d.word
+		  ORDER BY d.word COLLATE NOCASE ASC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	out := make([]WordItem, 0)
+	for rows.Next() {
+		item := WordItem{}
+		var accepted string
+		if err := rows.Scan(&item.Word, &accepted, &item.Pos, &item.Detail, &item.DueAt, &item.Repetitions); err != nil {
+			return nil, err
+		}
+		item.Accepted = splitAccepted(accepted)
+		out = append(out, item)
+	}
+	return out, rows.Err()
+}
+
+// DeleteWord 删除一个单词（同时删除它的记忆卡）。
+func (s *Store) DeleteWord(word string) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	// Commit 成功后 Rollback 是空操作；失败路径由 defer 回滚。
+	defer tx.Rollback()
+
+	if _, err := tx.Exec(`DELETE FROM dictionary WHERE word=?`, word); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DELETE FROM cards WHERE word=?`, word); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// GetSetting 读取一项持久化设置，不存在时返回空字符串。
+func (s *Store) GetSetting(key string) (string, error) {
+	var value string
+	err := s.db.QueryRow(`SELECT value FROM settings WHERE key=?`, key).Scan(&value)
+	if err == sql.ErrNoRows {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	return value, nil
+}
+
+// SetSetting 写入（新增或更新）一项持久化设置。
+func (s *Store) SetSetting(key, value string) error {
+	_, err := s.db.Exec(
+		`INSERT INTO settings(key, value) VALUES(?, ?)
+		 ON CONFLICT(key) DO UPDATE SET value=excluded.value`,
+		key, value)
+	return err
 }
 
 // --- 记忆卡操作 ---

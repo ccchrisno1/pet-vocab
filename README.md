@@ -28,7 +28,9 @@ pet-vocab/
 │   ├── sm2/sm2.go          # ★ SM-2 间隔重复记忆算法（科学记忆核心）
 │   ├── scoring/scoring.go  # ★ 判分：中文释义容错比对 + 质量分映射
 │   ├── scheduler/scheduler.go  # ★ 定时调度：间隔/活跃时段/每日上限
-│   └── storage/storage.go  # SQLite 存储：词库 + 记忆卡 + 统计
+│   ├── storage/storage.go  # SQLite 存储：词库 + 记忆卡 + 配置 + 统计
+│   ├── logging/            # 分级日志（dev/prod 默认级别、环境变量覆盖）
+│   └── platform/           # 透明置顶窗口的点击穿透/命中测试等原生调用
 ├── frontend/
 │   ├── index.html          # 桌宠 + 测验卡 + 设置面板
 │   └── src/
@@ -58,10 +60,26 @@ wails build
 ## 使用
 
 1. 启动后桌面出现一只透明置顶的猫（默认🐱，可换图/Live2D）
-2. **右键宠物** → 打开设置：抽查间隔、活跃时段、每日上限
-3. 导入生词：`App.ImportWords` 或先手动 `AddWord`；CSV 格式见 `sample_words.csv`
+2. **右键宠物** → 打开设置：抽查间隔、活跃时段、每日上限；
+   面板里还能查看当前单词库（含下次复习时间）、添加/删除单词、点"立即抽查"手动触发一次
+3. 导入生词：在设置中手动添加，或将 CSV 导入（`App.ImportWords`）；CSV 格式见 `sample_words.csv`
 4. 到点宠物跳出来考你一个词，输中文释义回车 → 看它给你的情感反馈
 5. 答错可点"看详情"看例句用法
+
+> 调度间隔只决定"多久检查一次是否有到期单词"；单词本身什么时候到期由 SM-2 决定
+> （新词立即可考，答对后第一次间隔为 1 天）。调度配置会持久化到 SQLite。
+
+## 日志级别
+
+日志级别从低到高为 `trace < debug < info < warn < error`，低于当前级别的日志不会输出。
+日志会同时写到 stderr 和 `%TEMP%\petvocab.log`。
+
+- `wails dev` 本身已是开发模式（带 `dev` 构建标签，默认启用 DevTools），没有额外的 `-debug` 开关；
+  可用 `wails dev -loglevel Debug` 调整运行中应用的 Wails 框架与项目日志级别（默认 Info）。
+- 只调整项目自身日志：设置环境变量 `PETVOCAB_LOG_LEVEL`，例如 `PETVOCAB_LOG_LEVEL=debug`。
+- 每 150ms 的宠物矩形上报等高频日志归为 `trace`，点击/拖动/穿透状态切换归为 `debug`，
+  默认 `info` 下不会刷屏。
+- 生产构建（`wails build`）默认 `info`；需要更细的调试信息时仍可用 `PETVOCAB_LOG_LEVEL` 覆盖。
 
 ## 商业化路线（建议）
 
