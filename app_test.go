@@ -116,6 +116,54 @@ func TestDeletePendingWord(t *testing.T) {
 	}
 }
 
+func TestUpdateWord(t *testing.T) {
+	a, _ := newTestApp(t)
+	libID := mustCreateTestLibrary(t, a)
+	if err := a.AddWord(libID, "apple", "苹果", "n.", "旧详情"); err != nil {
+		t.Fatalf("添加单词失败: %v", err)
+	}
+	if !a.triggerQuiz() {
+		t.Fatal("新词应能触发抽查")
+	}
+
+	// 重命名正在抽查的单词：更新拼写、释义和详情，并取消旧词的 pending。
+	if err := a.UpdateWord(libID, "apple", "apples", "苹果们, 苹果公司", "n.", "新详情"); err != nil {
+		t.Fatalf("编辑单词失败: %v", err)
+	}
+	if a.pending != nil {
+		t.Fatalf("被重命名的待答题应被取消，pending=%+v", a.pending)
+	}
+	items, err := a.ListWords(libID)
+	if err != nil || len(items) != 1 || items[0].Word != "apples" || items[0].Pos != "n." || items[0].Detail != "新详情" {
+		t.Fatalf("编辑后的词库内容不符合预期: items=%+v err=%v", items, err)
+	}
+	if strings.Join(items[0].Accepted, "|") != "苹果们|苹果公司" {
+		t.Fatalf("编辑后的释义不符合预期: %+v", items[0].Accepted)
+	}
+
+	// 只修改释义（拼写不变）不应打断正在进行的测验，判分也使用新释义。
+	if !a.triggerQuiz() {
+		t.Fatal("重命名后的新词应仍可触发抽查")
+	}
+	if err := a.UpdateWord(libID, "apples", "apples", "苹果, 苹果公司, 苹果树", "n.", "再次修改"); err != nil {
+		t.Fatalf("修改同名单词失败: %v", err)
+	}
+	if a.pending == nil || a.pending.Word != "apples" {
+		t.Fatalf("只改释义不应取消待答题，pending=%+v", a.pending)
+	}
+	if res := a.SubmitAnswer("苹果树"); !res.Correct {
+		t.Fatalf("应使用更新后的释义判分: %+v", res)
+	}
+
+	// 不能重命名为当前词库里已有的另一个词。
+	if err := a.AddWord(libID, "banana", "香蕉", "", ""); err != nil {
+		t.Fatalf("添加 banana 失败: %v", err)
+	}
+	if err := a.UpdateWord(libID, "apples", "banana", "苹果", "", ""); err == nil {
+		t.Fatal("重命名为已存在的单词应失败")
+	}
+}
+
 func TestConfigValidationAndPersistence(t *testing.T) {
 	a, _ := newTestApp(t)
 

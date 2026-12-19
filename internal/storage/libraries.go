@@ -191,6 +191,89 @@ func (s *Store) AddWordToLibrary(libraryID int64, word string) error {
 	return err
 }
 
+// UpdateWordInLibrary 编辑当前词库里的一个单词：可以修改拼写、释义、词性和详情。
+// 单词的释义和记忆卡按单词全局共享，因此重命名也会同步到包含该单词的其他词库，并保留记忆进度。
+// 为避免把两个单词的记忆进度混在一起，不允许重命名为一个已经存在的单词。
+func (s *Store) UpdateWordInLibrary(libraryID int64, oldWord string, entry WordEntry) error {
+	oldWord = strings.TrimSpace(oldWord)
+	newWord := strings.TrimSpace(entry.Word)
+	if oldWord == "" {
+		return fmt.Errorf("原单词不能为空")
+	}
+	if newWord == "" {
+		return fmt.Errorf("单词不能为空")
+	}
+	accepted := joinAccepted(entry.Accepted)
+	if strings.TrimSpace(accepted) == "" {
+		return fmt.Errorf("请至少填写一个可接受的中文释义")
+	}
+	pos := strings.TrimSpace(entry.Pos)
+	detail := strings.TrimSpace(entry.Detail)
+
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	var exists int
+	err = tx.QueryRow(`SELECT 1 FROM library_words WHERE library_id=? AND word=?`, libraryID, oldWord).Scan(&exists)
+	if err == sql.ErrNoRows {
+		return fmt.Errorf("该单词不在当前词库中")
+	}
+	if err != nil {
+		return err
+	}
+
+	if newWord == oldWord {
+		res, err := tx.Exec(
+			`UPDATE dictionary SET accepted=?, pos=?, detail=? WHERE word=?`,
+			accepted, pos, detail, oldWord)
+		if err != nil {
+			return err
+		}
+		if affected, _ := res.RowsAffected(); affected == 0 {
+			return fmt.Errorf("单词不存在：%s", oldWord)
+		}
+		return tx.Commit()
+	}
+
+	// 新拼写已经存在：拒绝重命名，避免覆盖/合并另一个单词的记忆进度。
+	var dup int
+	err = tx.QueryRow(`SELECT 1 FROM dictionary WHERE word=?`, newWord).Scan(&dup)
+	if err == nil {
+		return fmt.Errorf("已存在同名单词：%s", newWord)
+	}
+	if err != sql.ErrNoRows {
+		return err
+	}
+	err = tx.QueryRow(`SELECT 1 FROM cards WHERE word=?`, newWord).Scan(&dup)
+	if err == nil {
+		return fmt.Errorf("已存在同名单词：%s", newWord)
+	}
+	if err != sql.ErrNoRows {
+		return err
+	}
+
+	// 更新 dictionary、cards、library_words 三张表里的 key，保留原有记忆卡进度。
+	res, err := tx.Exec(
+		`UPDATE dictionary SET word=?, accepted=?, pos=?, detail=? WHERE word=?`,
+		newWord, accepted, pos, detail, oldWord)
+	if err != nil {
+		return err
+	}
+	if affected, _ := res.RowsAffected(); affected == 0 {
+		return fmt.Errorf("单词不存在：%s", oldWord)
+	}
+	if _, err := tx.Exec(`UPDATE cards SET word=? WHERE word=?`, newWord, oldWord); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`UPDATE library_words SET word=? WHERE word=?`, newWord, oldWord); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
 // ListWordsByLibrary 返回指定词库里的单词（附带到期时间），按字母序排列。
 func (s *Store) ListWordsByLibrary(libraryID int64) ([]WordItem, error) {
 	rows, err := s.db.Query(

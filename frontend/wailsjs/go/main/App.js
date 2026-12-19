@@ -109,3 +109,7 @@ export function UpdatePetRect(arg1, arg2, arg3, arg4) {
 export function UpdateReviewPlan(arg1, arg2, arg3) {
   return window['go']['main']['App']['UpdateReviewPlan'](arg1, arg2, arg3);
 }
+
+export function UpdateWord(arg1, arg2, arg3, arg4, arg5, arg6) {
+  return window['go']['main']['App']['UpdateWord'](arg1, arg2, arg3, arg4, arg5, arg6);
+}

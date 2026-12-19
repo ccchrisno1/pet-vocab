@@ -619,6 +619,52 @@ func (a *App) AddWord(libraryID int64, word, acceptedCSV, pos, detail string) er
 	return nil
 }
 
+// UpdateWord 编辑当前词库里的单词：可以修改拼写、可接受释义、词性和详情。
+// 单词的释义和记忆卡全局共享：重命名会同步到所有包含该词的词库并保留记忆进度；
+// 若正在抽查的正是被重命名的单词，会取消当前测验（设置进程修改时由桌宠轮询自动完成）。
+func (a *App) UpdateWord(libraryID int64, oldWord, newWord, acceptedCSV, pos, detail string) error {
+	lib, err := a.store.GetLibrary(libraryID)
+	if err != nil {
+		return err
+	}
+	if lib == nil {
+		return fmt.Errorf("词库不存在")
+	}
+	oldWord = strings.TrimSpace(oldWord)
+	newWord = strings.TrimSpace(newWord)
+	if oldWord == "" {
+		return fmt.Errorf("原单词不能为空")
+	}
+	if newWord == "" {
+		return fmt.Errorf("单词不能为空")
+	}
+	accepted := splitCSV(acceptedCSV)
+	if len(accepted) == 0 {
+		return fmt.Errorf("请至少填写一个可接受的中文释义")
+	}
+	err = a.store.UpdateWordInLibrary(libraryID, oldWord, storage.WordEntry{
+		Word: newWord, Accepted: accepted, Pos: strings.TrimSpace(pos), Detail: strings.TrimSpace(detail),
+	})
+	if err != nil {
+		logging.Warnf("编辑词库 %q 的单词 %s 失败: %v", lib.Name, oldWord, err)
+		return err
+	}
+
+	if oldWord != newWord {
+		a.mu.Lock()
+		wasPending := a.pending != nil && a.pending.Word == oldWord
+		if wasPending {
+			a.pending = nil
+		}
+		a.mu.Unlock()
+		if wasPending && a.ctx != nil {
+			runtime.EventsEmit(a.ctx, "quiz:cancel")
+		}
+	}
+	logging.Infof("已编辑词库 %q 的单词: %s -> %s", lib.Name, oldWord, newWord)
+	return nil
+}
+
 // ImportWords 从 CSV 批量导入生词。CSV 格式：word,accepted(用/分隔同义词),pos,detail
 func (a *App) ImportWords(csvPath string) (int, error) {
 	f, err := os.Open(csvPath)

@@ -71,6 +71,7 @@ let libraries = [];
 let selectedLibraryId = null;
 let words = [];
 let wordQuery = '';
+let editingWord = null;
 
 // ===== 通用工具 =====
 function errorText(err) {
@@ -515,6 +516,7 @@ function renderWords() {
 
     const actionTd = document.createElement('td');
     const actions = makeEl('div', 'row-actions');
+    actions.appendChild(actionButton('编辑', 'btn btn--table', () => openWordEdit(item)));
     actions.appendChild(actionButton('删除', 'btn btn--table btn--table-danger', async () => {
       if (!window.confirm(`确定从当前词库删除单词 "${item.word}" 吗？\n如果它不再属于其他词库，它的记忆进度也会一并删除。`)) return;
       try {
@@ -608,7 +610,9 @@ btnDeleteLibrary.addEventListener('click', async () => {
 btnAddWordOpen.addEventListener('click', () => {
   const lib = selectedLibrary();
   if (!lib) { showSettingsToast('请先新建一个词库', 'error'); return; }
+  editingWord = null;
   wordModalTitle.textContent = `添加单词 · ${lib.name}`;
+  btnAddWord.textContent = '添加';
   newWord.value = '';
   newPos.value = '';
   newAccepted.value = '';
@@ -616,6 +620,20 @@ btnAddWordOpen.addEventListener('click', () => {
   openModal(wordModal);
   setTimeout(() => newWord.focus(), 30);
 });
+
+function openWordEdit(item) {
+  const lib = selectedLibrary();
+  if (!lib) return;
+  editingWord = item.word;
+  wordModalTitle.textContent = `编辑单词 · ${lib.name}`;
+  btnAddWord.textContent = '保存';
+  newWord.value = item.word;
+  newPos.value = item.pos || '';
+  newAccepted.value = (item.accepted || []).join(' / ');
+  newDetail.value = item.detail || '';
+  openModal(wordModal);
+  setTimeout(() => { newWord.focus(); newWord.select(); }, 30);
+}
 
 async function addWordFromForm() {
   if (!backend) return;
@@ -625,14 +643,23 @@ async function addWordFromForm() {
   const accepted = newAccepted.value.trim();
   if (!word) { newWord.focus(); showSettingsToast('请输入单词', 'error'); return; }
   if (!accepted) { newAccepted.focus(); showSettingsToast('请输入至少一个可接受释义', 'error'); return; }
+  const originalWord = editingWord;
   try {
-    await backend.AddWord(lib.id, word, accepted, newPos.value.trim(), newDetail.value.trim());
-    closeAllModals();
-    await refreshWordTab();
-    showSettingsToast(`已添加到「${lib.name}」：${word}`);
+    if (originalWord !== null) {
+      await backend.UpdateWord(lib.id, originalWord, word, accepted, newPos.value.trim(), newDetail.value.trim());
+      editingWord = null;
+      closeAllModals();
+      await refreshWordTab();
+      showSettingsToast(`已保存：${word}`);
+    } else {
+      await backend.AddWord(lib.id, word, accepted, newPos.value.trim(), newDetail.value.trim());
+      closeAllModals();
+      await refreshWordTab();
+      showSettingsToast(`已添加到「${lib.name}」：${word}`);
+    }
   } catch (err) {
-    console.warn('添加单词失败', err);
-    showSettingsToast('添加失败：' + errorText(err), 'error');
+    console.warn('保存单词失败', err);
+    showSettingsToast((originalWord !== null ? '保存失败：' : '添加失败：') + errorText(err), 'error');
   }
 }
 

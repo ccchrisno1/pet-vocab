@@ -57,3 +57,5 @@ export function SubmitAnswer(arg1:string):Promise<scoring.Result>;
 export function UpdatePetRect(arg1:number,arg2:number,arg3:number,arg4:number):Promise<void>;
 
 export function UpdateReviewPlan(arg1:number,arg2:scheduler.Config,arg3:Array<number>):Promise<void>;
+
+export function UpdateWord(arg1:number,arg2:string,arg3:string,arg4:string,arg5:string,arg6:string):Promise<void>;
