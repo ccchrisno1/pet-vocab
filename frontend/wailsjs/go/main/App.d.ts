@@ -6,8 +6,6 @@ import {scoring} from '../models';
 
 export function AddWord(arg1:string,arg2:string,arg3:string,arg4:string):Promise<void>;
 
-export function CloseSettingsWindow():Promise<void>;
-
 export function DeleteWord(arg1:string):Promise<void>;
 
 export function DockPet():Promise<void>;
@@ -15,8 +13,6 @@ export function DockPet():Promise<void>;
 export function GetConfig():Promise<scheduler.Config>;
 
 export function GetStats():Promise<storage.Stats>;
-
-export function GetWindowMode():Promise<string>;
 
 export function GetWordDetail(arg1:string):Promise<string>;
 

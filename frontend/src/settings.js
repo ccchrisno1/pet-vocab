@@ -190,17 +190,6 @@ document.getElementById('btnTriggerNow').addEventListener('click', async () => {
   }
 });
 
-// 页内右上角 × 关闭整个设置窗口（系统标题栏的 × 也可以）
-document.getElementById('btnCloseCfg').addEventListener('click', async () => {
-  if (!backend) { window.close(); return; }
-  try {
-    await backend.CloseSettingsWindow();
-  } catch (err) {
-    console.warn('关闭设置窗口失败', err);
-    window.close();
-  }
-});
-
 // ===== 添加单词 =====
 async function addWordFromForm() {
   if (!backend) return;

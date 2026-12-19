@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PetVocab 设置</title>
+  <link rel="stylesheet" href="../src/settings.css" />
+</head>
+<body>
+  <div id="app">
+    <div id="settings" class="settings" role="dialog" aria-label="PetVocab 设置">
+      <header class="settings__header">
+        <div class="settings__brand">
+          <span class="settings__logo">🐱</span>
+          <div>
+            <h2>PetVocab 设置</h2>
+            <p class="settings__subtitle">安排科学复习，管理你的单词库</p>
+          </div>
+        </div>
+        <!-- 关闭请使用系统窗口标题栏上的 ×，这里不再放页内关闭按钮 -->
+      </header>
+
+      <nav class="settings__tabs" role="tablist" aria-label="设置分类">
+        <button class="tab is-active" data-tab="plan" role="tab" aria-selected="true">抽查计划</button>
+        <button class="tab" data-tab="words" role="tab" aria-selected="false">单词库 <span class="tab__badge" id="wordCount">0</span></button>
+        <button class="tab" data-tab="add" role="tab" aria-selected="false">添加单词</button>
+      </nav>
+
+      <div class="settings__body" id="settingsBody">
+        <!-- Tab 1：抽查计划 -->
+        <section class="tab-panel" data-panel="plan" role="tabpanel">
+          <div class="panel-head">
+            <h3>抽查计划</h3>
+            <p class="panel-head__hint">到点只检查“到期”的单词：新词立即可考，答对后按 SM-2 排到之后复习（第一次为 1 天后）。</p>
+          </div>
+
+          <div class="stats" id="statsBox"></div>
+
+          <div class="cfg-grid">
+            <label class="cfg-item cfg-item--switch">
+              <span class="cfg-item__title">启用定时抽查</span>
+              <input type="checkbox" id="cfgEnabled" class="switch" />
+            </label>
+            <label class="cfg-item">
+              <span class="cfg-item__title">检查间隔</span>
+              <span class="cfg-item__control">
+                <input type="number" id="cfgInterval" min="1" max="1440" />
+                <span class="unit">分钟</span>
+              </span>
+            </label>
+            <div class="cfg-item">
+              <span class="cfg-item__title">活跃时段</span>
+              <span class="cfg-item__control">
+                <input type="number" id="cfgStart" min="0" max="23" />
+                <span class="unit">点</span>
+                <span class="range-sep">—</span>
+                <input type="number" id="cfgEnd" min="0" max="24" />
+                <span class="unit">点</span>
+              </span>
+            </div>
+            <label class="cfg-item">
+              <span class="cfg-item__title">每日上限</span>
+              <span class="cfg-item__control">
+                <input type="number" id="cfgMax" min="0" max="1000" />
+                <span class="unit">次（0 = 不限）</span>
+              </span>
+            </label>
+          </div>
+          <p class="settings__hint">结束时间填 24 表示到当天结束；起始大于结束表示跨午夜（例如 22 — 6）。</p>
+
+          <div class="settings__actions">
+            <button id="btnSaveCfg" class="btn btn--primary btn--lg">保存设置</button>
+            <button id="btnTriggerNow" class="btn btn--soft btn--lg">立即抽查</button>
+          </div>
+        </section>
+
+        <!-- Tab 2：单词库 -->
+        <section class="tab-panel hidden" data-panel="words" role="tabpanel">
+          <div class="panel-head panel-head--row">
+            <div>
+              <h3>当前词库</h3>
+              <p class="panel-head__hint">共 <span id="wordCountText">0</span> 个单词，按字母顺序排列。</p>
+            </div>
+            <button id="btnGoAdd" class="btn btn--primary">＋ 添加单词</button>
+          </div>
+          <div id="wordList" class="word-list"></div>
+        </section>
+
+        <!-- Tab 3：添加单词 -->
+        <section class="tab-panel hidden" data-panel="add" role="tabpanel">
+          <div class="panel-head">
+            <h3>添加单词</h3>
+            <p class="panel-head__hint">新添加的单词立即可考；同名再次添加会更新释义，但不会清空记忆进度。</p>
+          </div>
+          <div class="word-form">
+            <div class="form-grid">
+              <label class="form-field">
+                <span class="form-field__label">单词 <em>*</em></span>
+                <input id="newWord" type="text" placeholder="例如 resilient" autocomplete="off" />
+              </label>
+              <label class="form-field">
+                <span class="form-field__label">词性</span>
+                <input id="newPos" type="text" placeholder="例如 adj.（可选）" autocomplete="off" />
+              </label>
+              <label class="form-field form-field--full">
+                <span class="form-field__label">可接受释义 <em>*</em></span>
+                <input id="newAccepted" type="text" placeholder="例如 有弹性的 / 适应力强的（多个用 / 或逗号分隔）" autocomplete="off" />
+              </label>
+              <label class="form-field form-field--full">
+                <span class="form-field__label">详情 / 例句</span>
+                <textarea id="newDetail" rows="4" placeholder="可选，答错时“看详情”会展示"></textarea>
+              </label>
+            </div>
+            <div class="settings__actions">
+              <button id="btnAddWord" class="btn btn--primary btn--lg">添加到词库</button>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <div id="settingsToast" class="settings__toast hidden" role="status"></div>
+    </div>
+  </div>
+
+  <script src="../src/settings.js"></script>
+</body>
+</html>

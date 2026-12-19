@@ -6,10 +6,6 @@ export function AddWord(arg1, arg2, arg3, arg4) {
   return window['go']['main']['App']['AddWord'](arg1, arg2, arg3, arg4);
 }
 
-export function CloseSettingsWindow() {
-  return window['go']['main']['App']['CloseSettingsWindow']();
-}
-
 export function DeleteWord(arg1) {
   return window['go']['main']['App']['DeleteWord'](arg1);
 }
@@ -24,10 +20,6 @@ export function GetConfig() {
 
 export function GetStats() {
   return window['go']['main']['App']['GetStats']();
-}
-
-export function GetWindowMode() {
-  return window['go']['main']['App']['GetWindowMode']();
 }
 
 export function GetWordDetail(arg1) {

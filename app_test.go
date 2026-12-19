@@ -120,10 +120,6 @@ func TestSettingsProcessSharesConfigWithPet(t *testing.T) {
 	pet, st := newTestApp(t)
 	settings := &App{store: &storeWrap{st}, settingsOnly: true, cfg: scheduler.DefaultConfig()}
 
-	if settings.GetWindowMode() != "settings" || pet.GetWindowMode() != "pet" {
-		t.Fatal("窗口模式返回值不正确")
-	}
-
 	cfg := scheduler.Config{Enabled: true, IntervalMin: 7, ActiveStart: 1, ActiveEnd: 23, DailyMax: 3}
 	if err := settings.SetConfig(cfg); err != nil {
 		t.Fatalf("设置窗口保存配置失败: %v", err)

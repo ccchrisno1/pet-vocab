@@ -33,7 +33,8 @@ pet-vocab/
 │   ├── logging/            # 分级日志（dev/prod 默认级别、环境变量覆盖）
 │   └── platform/           # 点击穿透/命中测试、拖动、右侧停靠等原生调用
 ├── frontend/
-│   ├── index.html          # 共用入口：按窗口模式加载桌宠或设置页的样式/脚本
+│   ├── index.html          # 桌宠窗口入口（静态加载 style.css + pet.js）
+│   ├── settings/index.html # 设置窗口入口（静态加载 settings.css + settings.js）
 │   └── src/
 │       ├── pet.js          # 桌宠窗口逻辑：测验卡、判分反馈、打开设置
 │       ├── style.css       # 桌宠窗口：透明背景 + 动画 + 测验卡

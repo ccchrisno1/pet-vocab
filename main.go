@@ -3,6 +3,7 @@ package main
 import (
 	"embed"
 	"io/fs"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/wailsapp/wails/v2"
 	"github.com/wailsapp/wails/v2/pkg/options"
+	"github.com/wailsapp/wails/v2/pkg/options/assetserver"
 	"github.com/wailsapp/wails/v2/pkg/options/windows"
 )
 
@@ -112,9 +114,14 @@ func runSettingsWindow(assets fs.FS, app *App) {
 		DisableResize:    false, // 自由调整窗口大小
 		BackgroundColour: &options.RGBA{R: 255, G: 255, B: 255, A: 255},
 		WindowStartState: options.Normal,
-		Assets:           assets,
-		OnStartup:        app.startup,
-		OnShutdown:       app.shutdown,
+		// 设置窗口的入口是 frontend/settings/index.html。
+		// 用一个中间件把根请求重写到 /settings/（目录以 / 结尾会被 Wails 当作入口注入运行时和绑定）。
+		AssetServer: &assetserver.Options{
+			Assets:     assets,
+			Middleware: settingsPageMiddleware,
+		},
+		OnStartup:  app.startup,
+		OnShutdown: app.shutdown,
 		Windows: &windows.Options{
 			WebviewIsTransparent: false,
 			WindowIsTranslucent:  false,
@@ -127,4 +134,19 @@ func runSettingsWindow(assets fs.FS, app *App) {
 	if err != nil {
 		logging.Fatalf("设置窗口启动失败: %v", err)
 	}
+}
+
+// settingsPageMiddleware 只在设置窗口的进程里使用：把根路径改写到设置页目录。
+// 桌宠窗口不经过这个中间件，仍然直接加载 frontend/index.html。
+func settingsPageMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && (r.URL.Path == "/" || r.URL.Path == "/index.html") {
+			clone := r.Clone(r.Context())
+			clone.URL.Path = "/settings/"
+			clone.URL.RawPath = ""
+			next.ServeHTTP(w, clone)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }

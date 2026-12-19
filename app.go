@@ -123,15 +123,6 @@ func (a *App) shutdown(ctx context.Context) {
 	logging.Infof("PetVocab 后端已关闭")
 }
 
-// GetWindowMode 返回当前窗口模式："pet" 或 "settings"。
-// 同一个前端入口会根据它加载桌宠或设置页的脚本/样式。
-func (a *App) GetWindowMode() string {
-	if a.settingsOnly {
-		return "settings"
-	}
-	return "pet"
-}
-
 // watchExternalChanges 在桌宠进程中轮询数据库，接收设置窗口（独立进程）的改动：
 //   - 调度配置变化 -> 热更新本进程的调度器；
 //   - 手动抽查请求 -> 立即触发一次抽查；
@@ -328,15 +319,6 @@ func (a *App) RequestQuiz() error {
 	}
 	logging.Infof("设置窗口已发送手动抽查请求")
 	return nil
-}
-
-// CloseSettingsWindow 关闭设置窗口（仅设置进程里有效）。页内 × 按钮调用它；
-// 系统标题栏的关闭按钮由 Wails 直接结束这个进程。
-func (a *App) CloseSettingsWindow() {
-	if !a.settingsOnly || a.ctx == nil {
-		return
-	}
-	runtime.Quit(a.ctx)
 }
 
 // OpenSettings 打开（或激活）设置窗口。
