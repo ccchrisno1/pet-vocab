@@ -84,8 +84,14 @@ func (s *Store) migrate() error {
 			is_active  INTEGER NOT NULL DEFAULT 0,
 			sort_order INTEGER NOT NULL DEFAULT 0
 		)`,
+		`CREATE TABLE IF NOT EXISTS plan_libraries (
+			plan_id    INTEGER NOT NULL,
+			library_id INTEGER NOT NULL,
+			PRIMARY KEY (plan_id, library_id)
+		)`,
 		`CREATE INDEX IF NOT EXISTS idx_library_words_word ON library_words(word)`,
 		`CREATE INDEX IF NOT EXISTS idx_cards_due ON cards(due_at)`,
+		`CREATE INDEX IF NOT EXISTS idx_plan_libraries_library ON plan_libraries(library_id)`,
 	}
 	for _, q := range stmts {
 		if _, err := s.db.Exec(q); err != nil {
@@ -278,6 +284,67 @@ func (s *Store) NextCard() (*sm2.Card, error) {
 	err := s.db.QueryRow(
 		`SELECT word,easiness,interval,repetitions,due_at,last_review,lapses,streak
 		   FROM cards ORDER BY due_at ASC LIMIT 1`).
+		Scan(&c.Word, &c.Easiness, &c.Interval, &c.Repetitions, &due, &last, &c.Lapses, &c.Streak)
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	c.DueAt = time.Unix(due, 0)
+	c.LastReview = time.Unix(last, 0)
+	return c, nil
+}
+
+// DueCardsForPlan 只返回某个复习计划所绑定词库里的到期记忆卡。
+// 同一个单词属于多个已绑定词库时只返回一次。
+func (s *Store) DueCardsForPlan(planID int64) ([]*sm2.Card, error) {
+	now := time.Now().Unix()
+	rows, err := s.db.Query(
+		`SELECT c.word, c.easiness, c.interval, c.repetitions, c.due_at, c.last_review, c.lapses, c.streak
+		   FROM cards c
+		  WHERE c.due_at <= ?
+		    AND EXISTS (
+		        SELECT 1
+		          FROM plan_libraries pl
+		          JOIN library_words lw ON lw.library_id = pl.library_id
+		         WHERE pl.plan_id = ? AND lw.word = c.word
+		    )
+		  ORDER BY c.due_at ASC, c.word ASC
+		  LIMIT 50`, now, planID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]*sm2.Card, 0)
+	for rows.Next() {
+		c := &sm2.Card{}
+		var due, last int64
+		if err := rows.Scan(&c.Word, &c.Easiness, &c.Interval, &c.Repetitions, &due, &last, &c.Lapses, &c.Streak); err != nil {
+			return nil, err
+		}
+		c.DueAt = time.Unix(due, 0)
+		c.LastReview = time.Unix(last, 0)
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+// NextCardForPlan 返回某个复习计划所绑定词库里最近将要到期的记忆卡（不限制是否已到期）。
+func (s *Store) NextCardForPlan(planID int64) (*sm2.Card, error) {
+	c := &sm2.Card{}
+	var due, last int64
+	err := s.db.QueryRow(
+		`SELECT c.word, c.easiness, c.interval, c.repetitions, c.due_at, c.last_review, c.lapses, c.streak
+		   FROM cards c
+		  WHERE EXISTS (
+		        SELECT 1
+		          FROM plan_libraries pl
+		          JOIN library_words lw ON lw.library_id = pl.library_id
+		         WHERE pl.plan_id = ? AND lw.word = c.word
+		    )
+		  ORDER BY c.due_at ASC, c.word ASC
+		  LIMIT 1`, planID).
 		Scan(&c.Word, &c.Easiness, &c.Interval, &c.Repetitions, &due, &last, &c.Lapses, &c.Streak)
 	if err == sql.ErrNoRows {
 		return nil, nil

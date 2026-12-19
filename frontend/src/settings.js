@@ -1,57 +1,76 @@
 // ===== PetVocab 独立设置窗口逻辑 =====
 // 标签页：复习计划 / 单词库 / 关于
-// 配置、计划、词库都写入同一个 SQLite，桌宠进程会轮询并热更新。
+// 复习计划和单词库采用后台管理式布局：顶部搜索 + 创建按钮 + 表格列表。
 
 const backend = window.go?.main?.App;
 
 // --- DOM ---
 const settings      = document.getElementById('settings');
-const settingsBody  = document.getElementById('settingsBody');
 const settingsToast = document.getElementById('settingsToast');
-const statsBox      = document.getElementById('statsBox');
 const wordCount     = document.getElementById('wordCount');
 
-// 复习计划
-const planList        = document.getElementById('planList');
-const activePlanName  = document.getElementById('activePlanName');
-const newPlanName     = document.getElementById('newPlanName');
-const newPlanInterval = document.getElementById('newPlanInterval');
-const newPlanStart    = document.getElementById('newPlanStart');
-const newPlanEnd      = document.getElementById('newPlanEnd');
-const newPlanMax      = document.getElementById('newPlanMax');
-const btnCreatePlan   = document.getElementById('btnCreatePlan');
-const cfgEnabled      = document.getElementById('cfgEnabled');
-const cfgInterval     = document.getElementById('cfgInterval');
-const cfgStart        = document.getElementById('cfgStart');
-const cfgEnd          = document.getElementById('cfgEnd');
-const cfgMax          = document.getElementById('cfgMax');
+const planSearch     = document.getElementById('planSearch');
+const planTableBody  = document.getElementById('planTableBody');
+const btnNewPlan     = document.getElementById('btnNewPlan');
+const btnTriggerNow  = document.getElementById('btnTriggerNow');
+const planListView   = document.getElementById('planListView');
+const planDetailView = document.getElementById('planDetailView');
+const btnPlanBack    = document.getElementById('btnPlanBack');
+const planDetailName = document.getElementById('planDetailName');
+const planDetailBadges = document.getElementById('planDetailBadges');
+const btnPlanDetailUse  = document.getElementById('btnPlanDetailUse');
+const btnPlanDetailEdit = document.getElementById('btnPlanDetailEdit');
+const planDetailFacts   = document.getElementById('planDetailFacts');
+const planDetailLibraries = document.getElementById('planDetailLibraries');
+const planProgressLabel = document.getElementById('planProgressLabel');
+const planProgressPercent = document.getElementById('planProgressPercent');
+const planProgressFill  = document.getElementById('planProgressFill');
+const planStatMastered  = document.getElementById('planStatMastered');
+const planStatLearning  = document.getElementById('planStatLearning');
+const planStatNew       = document.getElementById('planStatNew');
+const planStatDue       = document.getElementById('planStatDue');
+const planStatTotal     = document.getElementById('planStatTotal');
 
-// 单词库
-const libraryList        = document.getElementById('libraryList');
-const btnNewLibrary      = document.getElementById('btnNewLibrary');
-const newLibraryForm     = document.getElementById('newLibraryForm');
-const newLibraryName     = document.getElementById('newLibraryName');
-const btnCreateLibrary   = document.getElementById('btnCreateLibrary');
-const btnCancelLibrary   = document.getElementById('btnCancelLibrary');
-const btnToggleAddWord   = document.getElementById('btnToggleAddWord');
-const btnDeleteLibrary   = document.getElementById('btnDeleteLibrary');
-const currentLibraryName = document.getElementById('currentLibraryName');
-const currentLibraryMeta = document.getElementById('currentLibraryMeta');
-const addWordForm        = document.getElementById('addWordForm');
-const addWordLibraryName = document.getElementById('addWordLibraryName');
-const wordList           = document.getElementById('wordList');
-const newWord            = document.getElementById('newWord');
-const newAccepted        = document.getElementById('newAccepted');
-const newPos             = document.getElementById('newPos');
-const newDetail          = document.getElementById('newDetail');
-const btnAddWord         = document.getElementById('btnAddWord');
-const btnCancelAddWord   = document.getElementById('btnCancelAddWord');
+const planModal      = document.getElementById('planModal');
+const planModalTitle = document.getElementById('planModalTitle');
+const newPlanName    = document.getElementById('newPlanName');
+const newPlanInterval= document.getElementById('newPlanInterval');
+const newPlanStart   = document.getElementById('newPlanStart');
+const newPlanEnd     = document.getElementById('newPlanEnd');
+const newPlanMax     = document.getElementById('newPlanMax');
+const cfgEnabled     = document.getElementById('cfgEnabled');
+const btnSavePlan    = document.getElementById('btnSavePlan');
+const planLibraryPicker = document.getElementById('planLibraryPicker');
+
+const wordSearch        = document.getElementById('wordSearch');
+const librarySelect     = document.getElementById('librarySelect');
+const btnDeleteLibrary  = document.getElementById('btnDeleteLibrary');
+const btnNewLibrary     = document.getElementById('btnNewLibrary');
+const btnAddWordOpen    = document.getElementById('btnAddWordOpen');
+const wordTableBody     = document.getElementById('wordTableBody');
+
+const libraryModal      = document.getElementById('libraryModal');
+const newLibraryName    = document.getElementById('newLibraryName');
+const btnCreateLibrary  = document.getElementById('btnCreateLibrary');
+
+const wordModal         = document.getElementById('wordModal');
+const wordModalTitle    = document.getElementById('wordModalTitle');
+const newWord           = document.getElementById('newWord');
+const newPos            = document.getElementById('newPos');
+const newAccepted       = document.getElementById('newAccepted');
+const newDetail         = document.getElementById('newDetail');
+const btnAddWord        = document.getElementById('btnAddWord');
 
 let toastTimer = null;
 let plans = [];
-let activePlan = null;
+let planQuery = '';
+let editingPlanId = null;
+let detailPlanId = null;
+let detailPlan = null;
 let libraries = [];
 let selectedLibraryId = null;
+let words = [];
+let wordQuery = '';
 
 // ===== 通用工具 =====
 function errorText(err) {
@@ -89,7 +108,15 @@ function switchTab(name) {
   settings.querySelectorAll('.tab-panel').forEach((panel) => {
     panel.classList.toggle('hidden', panel.dataset.panel !== name);
   });
-  if (settingsBody) settingsBody.scrollTop = 0;
+}
+
+function openModal(modal) {
+  closeAllModals();
+  modal.classList.remove('hidden');
+}
+
+function closeAllModals() {
+  document.querySelectorAll('.modal').forEach((m) => m.classList.add('hidden'));
 }
 
 function formatDue(dueAt) {
@@ -102,16 +129,7 @@ function formatDue(dueAt) {
   const time = `${pad(d.getHours())}:${pad(d.getMinutes())}`;
   const sameDay = d.toDateString() === new Date().toDateString();
   const dateText = sameDay ? `今天 ${time}` : `${d.getMonth() + 1}/${d.getDate()} ${time}`;
-  return { text: `下次复习：${dateText}`, now: false };
-}
-
-async function refreshStats() {
-  if (!backend) return;
-  const stats = await backend.GetStats();
-  statsBox.innerHTML =
-    `<div class="stat"><span class="stat__num">${stats.totalWords}</span><span class="stat__label">词库总数</span></div>` +
-    `<div class="stat"><span class="stat__num">${stats.dueWords}</span><span class="stat__label">待复习</span></div>` +
-    `<div class="stat"><span class="stat__num">${stats.mastered}</span><span class="stat__label">已掌握</span></div>`;
+  return { text: dateText, now: false };
 }
 
 // ===== 复习计划 =====
@@ -124,33 +142,66 @@ function planHours(cfg) {
   return `${start}:00–次日${end}:00`;
 }
 
-function planSummary(cfg) {
+function planRuleText(cfg) {
   const limit = cfg.dailyMax > 0 ? `每日最多 ${cfg.dailyMax} 次` : '每日不限';
-  return `每 ${cfg.intervalMin} 分钟检查 · ${planHours(cfg)} · ${limit}`;
+  return `每 ${cfg.intervalMin} 分钟 · ${planHours(cfg)} · ${limit}`;
+}
+
+function actionButton(text, className, handler) {
+  const btn = makeEl('button', className, text);
+  btn.type = 'button';
+  btn.addEventListener('click', handler);
+  return btn;
+}
+
+function libraryNamesForIDs(ids) {
+  return (ids || []).map((id) => {
+    const lib = libraries.find((item) => item.id === id);
+    return lib ? lib.name : null;
+  }).filter(Boolean);
 }
 
 function renderPlans() {
-  planList.replaceChildren();
-  if (!plans.length) {
-    planList.appendChild(makeEl('div', 'word-list__empty', '暂无复习计划'));
+  const q = planQuery.trim().toLowerCase();
+  const list = q ? plans.filter((p) => p.name.toLowerCase().includes(q)) : plans;
+  planTableBody.replaceChildren();
+
+  if (!list.length) {
+    const tr = document.createElement('tr');
+    const td = makeEl('td', 'table-empty', plans.length ? '没有匹配的复习计划' : '暂无复习计划');
+    td.colSpan = 4;
+    tr.appendChild(td);
+    planTableBody.appendChild(tr);
     return;
   }
 
-  for (const p of plans) {
-    const card = makeEl('div', 'plan-card' + (p.isActive ? ' plan-card--active' : ''));
+  for (const p of list) {
+    const tr = document.createElement('tr');
 
-    const head = makeEl('div', 'plan-card__head');
-    head.appendChild(makeEl('span', 'plan-card__name', p.name));
-    if (p.isDefault) head.appendChild(makeEl('span', 'pill pill--default', '默认'));
-    if (p.isActive) head.appendChild(makeEl('span', 'pill pill--active', '使用中'));
-    card.appendChild(head);
+    const nameTd = document.createElement('td');
+    const nameBtn = actionButton(p.name, 'link-name', () => openPlanDetail(p.id));
+    nameBtn.title = '查看计划详情';
+    nameTd.appendChild(nameBtn);
+    if (p.isDefault) nameTd.appendChild(makeEl('span', 'pill pill--muted', '默认'));
+    const libNames = libraryNamesForIDs(p.libraryIds);
+    nameTd.appendChild(makeEl('div', 'cell-sub', libNames.length ? libNames.join('、') : '未绑定词库'));
+    tr.appendChild(nameTd);
 
-    card.appendChild(makeEl('div', 'plan-card__summary', planSummary(p.config)));
+    tr.appendChild(makeEl('td', 'cell-rule', planRuleText(p.config)));
 
-    const actions = makeEl('div', 'plan-card__actions');
+    const statusTd = document.createElement('td');
+    if (p.isActive) {
+      if (p.config.enabled) statusTd.appendChild(makeEl('span', 'pill pill--active', '使用中'));
+      else statusTd.appendChild(makeEl('span', 'pill pill--muted', '已停用'));
+    } else {
+      statusTd.appendChild(makeEl('span', 'cell-dash', '—'));
+    }
+    tr.appendChild(statusTd);
+
+    const actionTd = document.createElement('td');
+    const actions = makeEl('div', 'row-actions');
     if (!p.isActive) {
-      const useBtn = makeEl('button', 'btn btn--soft btn--tiny', '使用此计划');
-      useBtn.addEventListener('click', async () => {
+      actions.appendChild(actionButton('使用', 'btn btn--table btn--table-primary', async () => {
         try {
           await backend.ActivateReviewPlan(p.id);
           showSettingsToast(`已切换到：${p.name}`);
@@ -159,12 +210,11 @@ function renderPlans() {
           console.warn('切换复习计划失败', err);
           showSettingsToast('切换失败：' + errorText(err), 'error');
         }
-      });
-      actions.appendChild(useBtn);
+      }));
     }
+    actions.appendChild(actionButton('编辑', 'btn btn--table', () => openPlanEdit(p)));
     if (!p.isDefault) {
-      const delBtn = makeEl('button', 'btn btn--danger btn--tiny', '删除');
-      delBtn.addEventListener('click', async () => {
+      actions.appendChild(actionButton('删除', 'btn btn--table btn--table-danger', async () => {
         if (!window.confirm(`确定删除复习计划「${p.name}」吗？`)) return;
         try {
           await backend.DeleteReviewPlan(p.id);
@@ -174,229 +224,362 @@ function renderPlans() {
           console.warn('删除复习计划失败', err);
           showSettingsToast('删除失败：' + errorText(err), 'error');
         }
-      });
-      actions.appendChild(delBtn);
+      }));
     }
-    if (actions.childNodes.length) card.appendChild(actions);
-    planList.appendChild(card);
+    actionTd.appendChild(actions);
+    tr.appendChild(actionTd);
+    planTableBody.appendChild(tr);
   }
-}
-
-function fillActivePlanForm() {
-  if (!activePlan) {
-    activePlanName.textContent = '（暂无计划）';
-    return;
-  }
-  activePlanName.textContent = `「${activePlan.name}」`;
-  const cfg = activePlan.config;
-  cfgEnabled.checked = !!cfg.enabled;
-  cfgInterval.value = cfg.intervalMin;
-  cfgStart.value = cfg.activeStart;
-  cfgEnd.value = cfg.activeEnd;
-  cfgMax.value = cfg.dailyMax;
 }
 
 async function refreshPlanData() {
   if (!backend) return;
   plans = await backend.ListReviewPlans();
-  activePlan = plans.find((p) => p.isActive) || plans[0] || null;
   renderPlans();
-  fillActivePlanForm();
 }
 
-function readActiveConfig() {
-  return {
-    enabled: cfgEnabled.checked,
-    intervalMin: intVal(cfgInterval, 45),
-    activeStart: intVal(cfgStart, 9),
-    activeEnd: intVal(cfgEnd, 22),
-    dailyMax: intVal(cfgMax, 0),
-    quietFullscreen: activePlan && activePlan.config ? !!activePlan.config.quietFullscreen : true,
-  };
-}
-
-document.getElementById('btnSaveCfg').addEventListener('click', async () => {
-  if (!backend) return;
-  if (!activePlan) {
-    showSettingsToast('没有可保存的复习计划', 'error');
+function renderPlanLibraryPicker(selectedIds) {
+  planLibraryPicker.replaceChildren();
+  if (!libraries.length) {
+    planLibraryPicker.appendChild(makeEl('div', 'picker-empty', '还没有词库，请先到「单词库」页创建'));
     return;
   }
-  try {
-    await backend.UpdateReviewPlan(activePlan.id, readActiveConfig());
-    showSettingsToast('当前计划已保存，已生效');
-    await refreshPlanData();
-  } catch (err) {
-    console.warn('保存复习计划失败', err);
-    showSettingsToast('保存失败：' + errorText(err), 'error');
+  const selected = new Set((selectedIds || []).map((id) => Number(id)));
+  for (const lib of libraries) {
+    const label = makeEl('label', 'check-item');
+    const cb = document.createElement('input');
+    cb.type = 'checkbox';
+    cb.name = 'planLibrary';
+    cb.value = String(lib.id);
+    cb.checked = selected.has(lib.id);
+    label.appendChild(cb);
+    label.appendChild(makeEl('span', '', lib.name));
+    planLibraryPicker.appendChild(label);
   }
-});
+}
 
-btnCreatePlan.addEventListener('click', async () => {
+function selectedPlanLibraryIDs() {
+  return Array.from(planLibraryPicker.querySelectorAll('input[name="planLibrary"]:checked'))
+    .map((cb) => parseInt(cb.value, 10))
+    .filter((id) => Number.isFinite(id));
+}
+
+function openPlanCreate() {
+  editingPlanId = null;
+  planModalTitle.textContent = '新建复习计划';
+  btnSavePlan.textContent = '创建并启用';
+  newPlanName.disabled = false;
+  newPlanName.value = '';
+  newPlanInterval.value = 30;
+  newPlanMax.value = 20;
+  newPlanStart.value = 9;
+  newPlanEnd.value = 22;
+  cfgEnabled.checked = true;
+  const activePlan = plans.find((p) => p.isActive);
+  const initialLibraries = activePlan && activePlan.libraryIds && activePlan.libraryIds.length
+    ? activePlan.libraryIds
+    : libraries.map((lib) => lib.id);
+  renderPlanLibraryPicker(initialLibraries);
+  openModal(planModal);
+  setTimeout(() => newPlanName.focus(), 30);
+}
+
+function openPlanEdit(plan) {
+  editingPlanId = plan.id;
+  planModalTitle.textContent = '编辑复习计划';
+  btnSavePlan.textContent = '保存';
+  newPlanName.disabled = true;
+  newPlanName.value = plan.name;
+  const cfg = plan.config;
+  newPlanInterval.value = cfg.intervalMin;
+  newPlanMax.value = cfg.dailyMax;
+  newPlanStart.value = cfg.activeStart;
+  newPlanEnd.value = cfg.activeEnd;
+  cfgEnabled.checked = !!cfg.enabled;
+  renderPlanLibraryPicker(plan.libraryIds || []);
+  openModal(planModal);
+}
+
+async function savePlan() {
   if (!backend) return;
   const name = newPlanName.value.trim();
-  if (!name) { newPlanName.focus(); showSettingsToast('请输入复习计划名称', 'error'); return; }
+  if (!editingPlanId && !name) {
+    newPlanName.focus();
+    showSettingsToast('请输入计划名称', 'error');
+    return;
+  }
+  const selectedLibraries = selectedPlanLibraryIDs();
+  if (!selectedLibraries.length) {
+    showSettingsToast('请至少选择一个要复习的词库', 'error');
+    return;
+  }
+  const existing = editingPlanId ? plans.find((p) => p.id === editingPlanId) : null;
   const cfg = {
-    enabled: true,
+    enabled: cfgEnabled.checked,
     intervalMin: intVal(newPlanInterval, 30),
     activeStart: intVal(newPlanStart, 9),
     activeEnd: intVal(newPlanEnd, 22),
     dailyMax: intVal(newPlanMax, 20),
-    quietFullscreen: true,
+    quietFullscreen: existing && existing.config ? !!existing.config.quietFullscreen : true,
   };
   try {
-    const id = await backend.CreateReviewPlan(name, cfg);
-    await backend.ActivateReviewPlan(id);
-    newPlanName.value = '';
-    showSettingsToast(`已创建并启用计划：${name}`);
+    if (editingPlanId) {
+      await backend.UpdateReviewPlan(editingPlanId, cfg, selectedLibraries);
+      showSettingsToast('计划已保存');
+    } else {
+      const id = await backend.CreateReviewPlan(name, cfg, selectedLibraries);
+      await backend.ActivateReviewPlan(id);
+      showSettingsToast(`已创建并启用：${name}`);
+    }
+    closeAllModals();
+    await refreshPlanData();
+    if (detailPlanId) await openPlanDetail(detailPlanId);
+  } catch (err) {
+    console.warn('保存复习计划失败', err);
+    showSettingsToast('保存失败：' + errorText(err), 'error');
+  }
+}
+
+function renderPlanDetail(detail) {
+  const plan = detail.plan;
+  const cfg = plan.config;
+  const progress = detail.progress || {};
+  detailPlan = plan;
+  planDetailName.textContent = plan.name;
+
+  planDetailBadges.replaceChildren();
+  if (plan.isDefault) planDetailBadges.appendChild(makeEl('span', 'pill pill--muted', '默认'));
+  if (plan.isActive) {
+    if (cfg.enabled) planDetailBadges.appendChild(makeEl('span', 'pill pill--active', '使用中'));
+    else planDetailBadges.appendChild(makeEl('span', 'pill pill--muted', '已停用'));
+  } else {
+    planDetailBadges.appendChild(makeEl('span', 'pill pill--muted', '未使用'));
+  }
+
+  planDetailFacts.replaceChildren();
+  const facts = [
+    ['检查间隔', `每 ${cfg.intervalMin} 分钟`],
+    ['活跃时段', planHours(cfg)],
+    ['每日上限', cfg.dailyMax > 0 ? `${cfg.dailyMax} 次` : '不限'],
+  ];
+  for (const [label, value] of facts) {
+    const fact = makeEl('div', 'detail-fact');
+    fact.appendChild(makeEl('span', '', label));
+    fact.appendChild(makeEl('b', '', value));
+    planDetailFacts.appendChild(fact);
+  }
+
+  planDetailLibraries.replaceChildren();
+  const names = libraryNamesForIDs(plan.libraryIds);
+  if (names.length) {
+    for (const name of names) planDetailLibraries.appendChild(makeEl('span', 'chip', name));
+  } else {
+    planDetailLibraries.appendChild(makeEl('span', 'chip chip--muted', '未绑定词库'));
+  }
+
+  const total = Number(progress.totalWords) || 0;
+  const due = Number(progress.dueWords) || 0;
+  const reviewed = Number(progress.reviewedWords) || 0;
+  const mastered = Number(progress.masteredWords) || 0;
+  const learning = Math.max(0, reviewed - mastered);
+  const newCount = Math.max(0, total - reviewed);
+  const percent = total > 0 ? Math.round((mastered * 100) / total) : 0;
+
+  planProgressLabel.textContent = `已掌握 ${mastered} / 总词数 ${total}`;
+  planProgressPercent.textContent = `${percent}%`;
+  planProgressFill.style.width = `${percent}%`;
+  planStatMastered.textContent = String(mastered);
+  planStatLearning.textContent = String(learning);
+  planStatNew.textContent = String(newCount);
+  planStatDue.textContent = String(due);
+  planStatTotal.textContent = String(total);
+  btnPlanDetailUse.classList.toggle('hidden', !!plan.isActive);
+}
+
+async function openPlanDetail(planId) {
+  if (!backend) return;
+  try {
+    const detail = await backend.GetReviewPlanDetail(planId);
+    detailPlanId = detail.plan.id;
+    detailPlan = detail.plan;
+    renderPlanDetail(detail);
+    planListView.classList.add('hidden');
+    planDetailView.classList.remove('hidden');
+    const body = document.getElementById('settingsBody');
+    if (body) body.scrollTop = 0;
+  } catch (err) {
+    console.warn('读取复习计划详情失败', err);
+    showSettingsToast('读取详情失败：' + errorText(err), 'error');
+  }
+}
+
+function closePlanDetail() {
+  detailPlanId = null;
+  detailPlan = null;
+  planDetailView.classList.add('hidden');
+  planListView.classList.remove('hidden');
+}
+
+btnPlanBack.addEventListener('click', async () => {
+  closePlanDetail();
+  try {
     await refreshPlanData();
   } catch (err) {
-    console.warn('创建复习计划失败', err);
-    showSettingsToast('创建失败：' + errorText(err), 'error');
+    console.warn('刷新复习计划列表失败', err);
+  }
+});
+btnPlanDetailEdit.addEventListener('click', () => {
+  if (detailPlan) openPlanEdit(detailPlan);
+});
+btnPlanDetailUse.addEventListener('click', async () => {
+  if (!backend || !detailPlanId) return;
+  try {
+    await backend.ActivateReviewPlan(detailPlanId);
+    showSettingsToast(`已切换到：${detailPlan ? detailPlan.name : '该计划'}`);
+    await refreshPlanData();
+    await openPlanDetail(detailPlanId);
+  } catch (err) {
+    console.warn('切换复习计划失败', err);
+    showSettingsToast('切换失败：' + errorText(err), 'error');
   }
 });
 
+btnNewPlan.addEventListener('click', openPlanCreate);
+btnSavePlan.addEventListener('click', savePlan);
+planSearch.addEventListener('input', () => {
+  planQuery = planSearch.value;
+  renderPlans();
+});
+
 // ===== 单词库 =====
-function hideNewLibraryForm() {
-  newLibraryForm.classList.add('hidden');
-  newLibraryName.value = '';
-}
-
-function hideAddWordForm() {
-  addWordForm.classList.add('hidden');
-}
-
-function showAddWordForm() {
-  if (!selectedLibraryId) { showSettingsToast('请先选择或新建一个词库', 'error'); return; }
-  addWordForm.classList.remove('hidden');
-  setTimeout(() => newWord.focus(), 30);
-}
-
 function selectedLibrary() {
   return libraries.find((l) => l.id === selectedLibraryId) || null;
 }
 
-function renderLibraries() {
-  libraryList.replaceChildren();
+function renderLibrarySelect() {
+  librarySelect.replaceChildren();
   if (!libraries.length) {
-    libraryList.appendChild(makeEl('div', 'word-list__empty', '还没有词库，点击「新建词库」创建一个吧'));
+    const opt = document.createElement('option');
+    opt.value = '';
+    opt.textContent = '暂无词库';
+    librarySelect.appendChild(opt);
+    librarySelect.disabled = true;
     return;
   }
+  librarySelect.disabled = false;
   for (const lib of libraries) {
-    const chip = makeEl('button', 'lib-chip' + (lib.id === selectedLibraryId ? ' is-active' : ''));
-    chip.type = 'button';
-    chip.title = lib.name;
-    chip.appendChild(makeEl('span', 'lib-chip__name', lib.name));
-    chip.appendChild(makeEl('span', 'lib-chip__count', String(lib.wordCount)));
-    if (lib.isDefault) chip.appendChild(makeEl('span', 'lib-chip__mark', '默认'));
-    chip.addEventListener('click', async () => {
-      if (selectedLibraryId === lib.id) return;
-      selectedLibraryId = lib.id;
-      hideAddWordForm();
-      renderLibraries();
-      renderLibraryHead();
-      await refreshWords();
-    });
-    libraryList.appendChild(chip);
+    const opt = document.createElement('option');
+    opt.value = String(lib.id);
+    opt.textContent = `${lib.name}（${lib.wordCount}）`;
+    librarySelect.appendChild(opt);
   }
+  librarySelect.value = String(selectedLibraryId);
 }
 
-function renderLibraryHead() {
+function updateLibraryDeleteButton() {
   const lib = selectedLibrary();
-  if (!lib) {
-    currentLibraryName.textContent = '未选择词库';
-    currentLibraryMeta.textContent = '';
-    btnDeleteLibrary.classList.add('hidden');
-    addWordLibraryName.textContent = '';
+  const show = !!lib && !lib.isDefault;
+  btnDeleteLibrary.classList.toggle('hidden', !show);
+}
+
+function renderWords() {
+  const q = wordQuery.trim().toLowerCase();
+  const list = q ? words.filter((w) => {
+    const hay = [w.word, (w.accepted || []).join(' '), w.pos || '', w.detail || ''].join(' ').toLowerCase();
+    return hay.includes(q);
+  }) : words;
+
+  wordTableBody.replaceChildren();
+  if (!list.length) {
+    const tr = document.createElement('tr');
+    const td = makeEl('td', 'table-empty', words.length ? '没有匹配的单词' : '暂无单词');
+    td.colSpan = 4;
+    tr.appendChild(td);
+    wordTableBody.appendChild(tr);
     return;
   }
-  currentLibraryName.textContent = lib.name;
-  currentLibraryMeta.textContent = `· ${lib.wordCount} 个单词${lib.isDefault ? ' · 默认词库' : ''}`;
-  btnDeleteLibrary.classList.toggle('hidden', lib.isDefault);
-  addWordLibraryName.textContent = lib.name;
-}
 
-function createWordItem(item, libraryID) {
-  const row = makeEl('div', 'word-item');
-  const main = makeEl('div', 'word-item__main');
+  for (const item of list) {
+    const tr = document.createElement('tr');
 
-  const head = makeEl('div', 'word-item__head');
-  head.appendChild(makeEl('span', 'word-item__word', item.word));
-  if (item.pos) head.appendChild(makeEl('span', 'word-item__pos', item.pos));
-  main.appendChild(head);
+    const wordTd = document.createElement('td');
+    wordTd.appendChild(makeEl('div', 'cell-word', item.word));
+    if (item.pos) wordTd.appendChild(makeEl('div', 'cell-pos', item.pos));
+    tr.appendChild(wordTd);
 
-  const meanings = (item.accepted || []).join(' / ');
-  main.appendChild(makeEl('div', 'word-item__meanings', meanings || '（未填写释义）'));
-  if (item.detail) main.appendChild(makeEl('div', 'word-item__detail', item.detail));
+    const meanTd = makeEl('td', 'cell-meanings', (item.accepted || []).join(' / ') || '—');
+    tr.appendChild(meanTd);
 
-  const due = formatDue(item.dueAt);
-  main.appendChild(makeEl('div', 'word-item__due' + (due.now ? ' word-item__due--now' : ''), due.text));
-  row.appendChild(main);
+    const due = formatDue(item.dueAt);
+    tr.appendChild(makeEl('td', 'cell-due' + (due.now ? ' is-due' : ''), due.text));
 
-  const delBtn = makeEl('button', 'btn btn--danger btn--tiny', '删除');
-  delBtn.title = `从当前词库删除 ${item.word}`;
-  delBtn.addEventListener('click', async () => {
-    if (!window.confirm(`确定从当前词库删除单词 "${item.word}" 吗？\n如果它不再属于其他词库，它的记忆进度也会一并删除。`)) return;
-    try {
-      await backend.DeleteWord(libraryID, item.word);
-      await refreshWordTab();
-      await refreshStats();
-      showSettingsToast(`已删除：${item.word}`);
-    } catch (err) {
-      console.warn('删除单词失败', err);
-      showSettingsToast('删除失败：' + errorText(err), 'error');
-    }
-  });
-  row.appendChild(delBtn);
-  return row;
+    const actionTd = document.createElement('td');
+    const actions = makeEl('div', 'row-actions');
+    actions.appendChild(actionButton('删除', 'btn btn--table btn--table-danger', async () => {
+      if (!window.confirm(`确定从当前词库删除单词 "${item.word}" 吗？\n如果它不再属于其他词库，它的记忆进度也会一并删除。`)) return;
+      try {
+        await backend.DeleteWord(selectedLibraryId, item.word);
+        await refreshWordTab();
+        showSettingsToast(`已删除：${item.word}`);
+      } catch (err) {
+        console.warn('删除单词失败', err);
+        showSettingsToast('删除失败：' + errorText(err), 'error');
+      }
+    }));
+    actionTd.appendChild(actions);
+    tr.appendChild(actionTd);
+    wordTableBody.appendChild(tr);
+  }
 }
 
 async function refreshWords() {
-  wordList.replaceChildren();
-  const lib = selectedLibrary();
-  if (!lib) {
-    wordList.appendChild(makeEl('div', 'word-list__empty', '请先选择或新建一个词库'));
+  if (!selectedLibraryId) {
+    words = [];
+    renderWords();
     return;
   }
-  const items = await backend.ListWords(lib.id);
-  const list = Array.isArray(items) ? items : [];
-  if (!list.length) {
-    wordList.appendChild(makeEl('div', 'word-list__empty', '这个词库还没有单词，点击右上角「添加单词」开始吧'));
-    return;
-  }
-  for (const item of list) {
-    wordList.appendChild(createWordItem(item, lib.id));
-  }
+  const items = await backend.ListWords(selectedLibraryId);
+  words = Array.isArray(items) ? items : [];
+  renderWords();
 }
 
 async function refreshWordTab() {
   if (!backend) return;
   libraries = await backend.ListLibraries();
   wordCount.textContent = String(libraries.reduce((sum, lib) => sum + (lib.wordCount || 0), 0));
-
   if (!libraries.some((lib) => lib.id === selectedLibraryId)) {
     selectedLibraryId = libraries.length ? libraries[0].id : null;
   }
-  renderLibraries();
-  renderLibraryHead();
+  renderLibrarySelect();
+  updateLibraryDeleteButton();
   await refreshWords();
 }
 
-btnNewLibrary.addEventListener('click', () => {
-  newLibraryForm.classList.remove('hidden');
-  newLibraryName.focus();
+librarySelect.addEventListener('change', async () => {
+  selectedLibraryId = parseInt(librarySelect.value, 10) || null;
+  updateLibraryDeleteButton();
+  await refreshWords();
 });
 
-btnCancelLibrary.addEventListener('click', hideNewLibraryForm);
+wordSearch.addEventListener('input', () => {
+  wordQuery = wordSearch.value;
+  renderWords();
+});
 
-async function createLibraryFromForm() {
+btnNewLibrary.addEventListener('click', () => {
+  newLibraryName.value = '';
+  openModal(libraryModal);
+  setTimeout(() => newLibraryName.focus(), 30);
+});
+
+async function createLibrary() {
   if (!backend) return;
   const name = newLibraryName.value.trim();
   if (!name) { newLibraryName.focus(); showSettingsToast('请输入词库名称', 'error'); return; }
   try {
     const id = await backend.AddLibrary(name);
     selectedLibraryId = id;
-    hideNewLibraryForm();
-    hideAddWordForm();
+    closeAllModals();
     showSettingsToast(`已创建词库：${name}`);
     await refreshWordTab();
   } catch (err) {
@@ -405,13 +588,7 @@ async function createLibraryFromForm() {
   }
 }
 
-btnCreateLibrary.addEventListener('click', createLibraryFromForm);
-newLibraryName.addEventListener('keydown', (e) => {
-  if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) {
-    e.preventDefault();
-    createLibraryFromForm();
-  }
-});
+btnCreateLibrary.addEventListener('click', createLibrary);
 
 btnDeleteLibrary.addEventListener('click', async () => {
   const lib = selectedLibrary();
@@ -420,41 +597,38 @@ btnDeleteLibrary.addEventListener('click', async () => {
   try {
     await backend.DeleteLibrary(lib.id);
     selectedLibraryId = null;
-    hideAddWordForm();
     showSettingsToast(`已删除词库：${lib.name}`);
     await refreshWordTab();
-    await refreshStats();
   } catch (err) {
     console.warn('删除词库失败', err);
     showSettingsToast('删除失败：' + errorText(err), 'error');
   }
 });
 
-btnToggleAddWord.addEventListener('click', () => {
-  if (addWordForm.classList.contains('hidden')) showAddWordForm();
-  else hideAddWordForm();
+btnAddWordOpen.addEventListener('click', () => {
+  const lib = selectedLibrary();
+  if (!lib) { showSettingsToast('请先新建一个词库', 'error'); return; }
+  wordModalTitle.textContent = `添加单词 · ${lib.name}`;
+  newWord.value = '';
+  newPos.value = '';
+  newAccepted.value = '';
+  newDetail.value = '';
+  openModal(wordModal);
+  setTimeout(() => newWord.focus(), 30);
 });
-
-btnCancelAddWord.addEventListener('click', hideAddWordForm);
 
 async function addWordFromForm() {
   if (!backend) return;
   const lib = selectedLibrary();
-  if (!lib) { showSettingsToast('请先选择或新建一个词库', 'error'); return; }
+  if (!lib) { showSettingsToast('请先新建一个词库', 'error'); return; }
   const word = newWord.value.trim();
   const accepted = newAccepted.value.trim();
   if (!word) { newWord.focus(); showSettingsToast('请输入单词', 'error'); return; }
   if (!accepted) { newAccepted.focus(); showSettingsToast('请输入至少一个可接受释义', 'error'); return; }
-
   try {
     await backend.AddWord(lib.id, word, accepted, newPos.value.trim(), newDetail.value.trim());
-    newWord.value = '';
-    newAccepted.value = '';
-    newPos.value = '';
-    newDetail.value = '';
+    closeAllModals();
     await refreshWordTab();
-    await refreshStats();
-    newWord.focus();
     showSettingsToast(`已添加到「${lib.name}」：${word}`);
   } catch (err) {
     console.warn('添加单词失败', err);
@@ -463,6 +637,16 @@ async function addWordFromForm() {
 }
 
 btnAddWord.addEventListener('click', addWordFromForm);
+
+// Enter 提交（避开输入法选词状态）
+[newLibraryName].forEach((input) => {
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) {
+      e.preventDefault();
+      createLibrary();
+    }
+  });
+});
 [newWord, newAccepted, newPos].forEach((input) => {
   input.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) {
@@ -471,9 +655,33 @@ btnAddWord.addEventListener('click', addWordFromForm);
     }
   });
 });
+[newPlanName, newPlanInterval, newPlanMax, newPlanStart, newPlanEnd].forEach((input) => {
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) {
+      e.preventDefault();
+      savePlan();
+    }
+  });
+});
 
-// ===== 立即抽查（通过 settings 表给桌宠进程发请求） =====
-document.getElementById('btnTriggerNow').addEventListener('click', async () => {
+// 关闭模态框：右上角 ×、取消按钮、点击遮罩、Esc
+document.querySelectorAll('[data-close]').forEach((btn) => {
+  btn.addEventListener('click', () => document.getElementById(btn.dataset.close).classList.add('hidden'));
+});
+document.querySelectorAll('.modal').forEach((modal) => {
+  modal.addEventListener('mousedown', (e) => {
+    if (e.target === modal) modal.classList.add('hidden');
+  });
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') closeAllModals();
+});
+document.getElementById('btnCancelPlan').addEventListener('click', closeAllModals);
+document.getElementById('btnCancelLibrary').addEventListener('click', closeAllModals);
+document.getElementById('btnCancelAddWord').addEventListener('click', closeAllModals);
+
+// ===== 立即抽查 =====
+btnTriggerNow.addEventListener('click', async () => {
   if (!backend) return;
   try {
     await backend.RequestQuiz();
@@ -491,7 +699,7 @@ async function refreshCurrentTab() {
   try {
     if (name === 'plan') {
       await refreshPlanData();
-      await refreshStats();
+      if (detailPlanId) await openPlanDetail(detailPlanId);
     } else if (name === 'words') {
       await refreshWordTab();
     }
@@ -511,7 +719,8 @@ settings.querySelectorAll('.tab').forEach((tab) => {
 // ===== 初始加载 =====
 (async function init() {
   try {
-    await Promise.all([refreshPlanData(), refreshWordTab(), refreshStats()]);
+    await refreshWordTab();
+    await refreshPlanData();
   } catch (err) {
     console.warn('加载设置数据失败', err);
     showSettingsToast('读取设置失败：' + errorText(err), 'error');

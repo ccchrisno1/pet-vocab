@@ -3,6 +3,7 @@ package storage
 import (
 	"path/filepath"
 	"testing"
+	"time"
 
 	"pet-vocab/internal/scheduler"
 )
@@ -108,7 +109,7 @@ func TestReviewPlanStorageAndDefault(t *testing.T) {
 
 	customCfg := cfg
 	customCfg.IntervalMin = 10
-	id, err := st.CreateReviewPlan("自定义测试计划", customCfg, false)
+	id, err := st.CreateReviewPlan("自定义测试计划", customCfg, false, nil)
 	if err != nil {
 		t.Fatalf("创建计划失败: %v", err)
 	}
@@ -126,7 +127,7 @@ func TestReviewPlanStorageAndDefault(t *testing.T) {
 	}
 
 	customCfg.DailyMax = 5
-	if err := st.UpdateReviewPlan(id, customCfg); err != nil {
+	if err := st.UpdateReviewPlan(id, customCfg, nil); err != nil {
 		t.Fatalf("更新计划失败: %v", err)
 	}
 	got, _ := st.GetReviewPlan(id)
@@ -142,5 +143,120 @@ func TestReviewPlanStorageAndDefault(t *testing.T) {
 	}
 	if got, _ := st.GetReviewPlan(id); got != nil {
 		t.Fatal("自定义计划删除后不应再存在")
+	}
+}
+
+func int64SlicesEqual(a, b []int64) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func TestReviewPlanLibrariesAndProgress(t *testing.T) {
+	st, err := Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatalf("打开数据库失败: %v", err)
+	}
+	defer st.Close()
+
+	libA, err := st.CreateLibrary("词库A", false, 0)
+	if err != nil {
+		t.Fatalf("创建词库A失败: %v", err)
+	}
+	libB, err := st.CreateLibrary("词库B", false, 0)
+	if err != nil {
+		t.Fatalf("创建词库B失败: %v", err)
+	}
+	cfg := scheduler.Config{Enabled: true, IntervalMin: 45, ActiveStart: 9, ActiveEnd: 22, DailyMax: 12}
+
+	// 升级兼容：默认计划创建时绑定当时已有的全部词库。
+	if err := st.EnsureDefaultReviewPlan(cfg); err != nil {
+		t.Fatalf("初始化默认计划失败: %v", err)
+	}
+	plans, _ := st.ListReviewPlans()
+	if len(plans) != 1 || !int64SlicesEqual(plans[0].LibraryIDs, []int64{libA, libB}) {
+		t.Fatalf("默认计划应绑定全部词库: %+v", plans)
+	}
+
+	addWord := func(libID int64, word string) {
+		t.Helper()
+		if err := st.UpsertWord(WordEntry{Word: word, Accepted: []string{word + "的释义"}}); err != nil {
+			t.Fatalf("写入单词 %s 失败: %v", word, err)
+		}
+		if err := st.AddWordToLibrary(libID, word); err != nil {
+			t.Fatalf("把 %s 加入词库失败: %v", word, err)
+		}
+	}
+	addWord(libA, "apple")
+	addWord(libA, "banana")
+	addWord(libB, "banana") // banana 同时属于 A、B，进度里只能算一次
+	addWord(libB, "cherry")
+
+	customID, err := st.CreateReviewPlan("只复习A和B", cfg, false, []int64{libA, libB})
+	if err != nil {
+		t.Fatalf("创建绑定多个词库的计划失败: %v", err)
+	}
+	got, _ := st.GetReviewPlan(customID)
+	if got == nil || !int64SlicesEqual(got.LibraryIDs, []int64{libA, libB}) {
+		t.Fatalf("新计划绑定词库不符合预期: %+v", got)
+	}
+
+	prog, err := st.GetReviewPlanProgress(customID)
+	if err != nil {
+		t.Fatalf("读取进度失败: %v", err)
+	}
+	if prog.TotalWords != 3 || prog.DueWords != 3 || prog.ReviewedWords != 0 || prog.MasteredWords != 0 {
+		t.Fatalf("初始进度不符合预期: %+v", prog)
+	}
+
+	// apple 复习过一次；banana 已连续答对 5 次；两者的下次复习都还没到。
+	apple, _ := st.GetCard("apple")
+	apple.Repetitions = 1
+	apple.DueAt = time.Now().Add(time.Hour)
+	if err := st.SaveCard(apple); err != nil {
+		t.Fatalf("保存 apple 卡片失败: %v", err)
+	}
+	banana, _ := st.GetCard("banana")
+	banana.Repetitions = 5
+	banana.DueAt = time.Now().Add(time.Hour)
+	if err := st.SaveCard(banana); err != nil {
+		t.Fatalf("保存 banana 卡片失败: %v", err)
+	}
+
+	prog, _ = st.GetReviewPlanProgress(customID)
+	if prog.TotalWords != 3 || prog.DueWords != 1 || prog.ReviewedWords != 2 || prog.MasteredWords != 1 {
+		t.Fatalf("复习后的进度不符合预期: %+v", prog)
+	}
+
+	// 同一个词属于多个已绑定词库不会重复计数；只留 libB 后是 banana、cherry。
+	if err := st.UpdateReviewPlan(customID, cfg, []int64{libB}); err != nil {
+		t.Fatalf("更新绑定词库失败: %v", err)
+	}
+	got, _ = st.GetReviewPlan(customID)
+	if got == nil || !int64SlicesEqual(got.LibraryIDs, []int64{libB}) {
+		t.Fatalf("更新后的绑定词库不符合预期: %+v", got)
+	}
+	prog, _ = st.GetReviewPlanProgress(customID)
+	if prog.TotalWords != 2 || prog.DueWords != 1 || prog.ReviewedWords != 1 || prog.MasteredWords != 1 {
+		t.Fatalf("更新绑定词库后的进度不符合预期: %+v", prog)
+	}
+
+	// 删除词库时，计划的绑定也应被清理。
+	if err := st.DeleteLibrary(libB); err != nil {
+		t.Fatalf("删除词库B失败: %v", err)
+	}
+	got, _ = st.GetReviewPlan(customID)
+	if got == nil || len(got.LibraryIDs) != 0 {
+		t.Fatalf("删除词库后计划不应再绑定该词库: %+v", got)
+	}
+	prog, _ = st.GetReviewPlanProgress(customID)
+	if prog.TotalWords != 0 || prog.DueWords != 0 || prog.ReviewedWords != 0 || prog.MasteredWords != 0 {
+		t.Fatalf("无绑定词库时进度应全为 0: %+v", prog)
 	}
 }

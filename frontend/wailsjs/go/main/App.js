@@ -14,8 +14,8 @@ export function AddWord(arg1, arg2, arg3, arg4, arg5) {
   return window['go']['main']['App']['AddWord'](arg1, arg2, arg3, arg4, arg5);
 }
 
-export function CreateReviewPlan(arg1, arg2) {
-  return window['go']['main']['App']['CreateReviewPlan'](arg1, arg2);
+export function CreateReviewPlan(arg1, arg2, arg3) {
+  return window['go']['main']['App']['CreateReviewPlan'](arg1, arg2, arg3);
 }
 
 export function DeleteLibrary(arg1) {
@@ -32,6 +32,10 @@ export function DeleteWord(arg1, arg2) {
 
 export function GetConfig() {
   return window['go']['main']['App']['GetConfig']();
+}
+
+export function GetReviewPlanDetail(arg1) {
+  return window['go']['main']['App']['GetReviewPlanDetail'](arg1);
 }
 
 export function GetStats() {
@@ -102,6 +106,6 @@ export function UpdatePetRect(arg1, arg2, arg3, arg4) {
   return window['go']['main']['App']['UpdatePetRect'](arg1, arg2, arg3, arg4);
 }
 
-export function UpdateReviewPlan(arg1, arg2) {
-  return window['go']['main']['App']['UpdateReviewPlan'](arg1, arg2);
+export function UpdateReviewPlan(arg1, arg2, arg3) {
+  return window['go']['main']['App']['UpdateReviewPlan'](arg1, arg2, arg3);
 }

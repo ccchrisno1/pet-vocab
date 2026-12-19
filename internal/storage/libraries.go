@@ -155,6 +155,9 @@ func (s *Store) DeleteLibrary(id int64) error {
 	if _, err := tx.Exec(`DELETE FROM library_words WHERE library_id=?`, id); err != nil {
 		return err
 	}
+	if _, err := tx.Exec(`DELETE FROM plan_libraries WHERE library_id=?`, id); err != nil {
+		return err
+	}
 	if _, err := tx.Exec(`DELETE FROM libraries WHERE id=?`, id); err != nil {
 		return err
 	}

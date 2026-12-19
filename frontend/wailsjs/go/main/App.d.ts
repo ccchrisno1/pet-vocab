@@ -10,7 +10,7 @@ export function AddLibrary(arg1:string):Promise<number>;
 
 export function AddWord(arg1:number,arg2:string,arg3:string,arg4:string,arg5:string):Promise<void>;
 
-export function CreateReviewPlan(arg1:string,arg2:scheduler.Config):Promise<number>;
+export function CreateReviewPlan(arg1:string,arg2:scheduler.Config,arg3:Array<number>):Promise<number>;
 
 export function DeleteLibrary(arg1:number):Promise<void>;
 
@@ -19,6 +19,8 @@ export function DeleteReviewPlan(arg1:number):Promise<void>;
 export function DeleteWord(arg1:number,arg2:string):Promise<void>;
 
 export function GetConfig():Promise<scheduler.Config>;
+
+export function GetReviewPlanDetail(arg1:number):Promise<storage.ReviewPlanDetail>;
 
 export function GetStats():Promise<storage.Stats>;
 
@@ -54,4 +56,4 @@ export function SubmitAnswer(arg1:string):Promise<scoring.Result>;
 
 export function UpdatePetRect(arg1:number,arg2:number,arg3:number,arg4:number):Promise<void>;
 
-export function UpdateReviewPlan(arg1:number,arg2:scheduler.Config):Promise<void>;
+export function UpdateReviewPlan(arg1:number,arg2:scheduler.Config,arg3:Array<number>):Promise<void>;

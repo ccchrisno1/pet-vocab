@@ -32,6 +32,20 @@ func mustCreateTestLibrary(t *testing.T, a *App) int64 {
 	if err != nil {
 		t.Fatalf("创建测试词库失败: %v", err)
 	}
+	// 早期只测试单词问答循环的用例默认有一个绑定了该词库的使用中计划。
+	plans, err := a.store.ListReviewPlans()
+	if err != nil {
+		t.Fatalf("列出复习计划失败: %v", err)
+	}
+	if len(plans) == 0 {
+		planID, err := a.store.CreateReviewPlan(storage.DefaultReviewPlanName, a.cfg, true, []int64{id})
+		if err != nil {
+			t.Fatalf("创建测试复习计划失败: %v", err)
+		}
+		if err := a.store.SetActiveReviewPlan(planID); err != nil {
+			t.Fatalf("激活测试复习计划失败: %v", err)
+		}
+	}
 	return id
 }
 
@@ -180,6 +194,10 @@ func TestSettingsChildEnv(t *testing.T) {
 
 func TestReviewPlanLifecycle(t *testing.T) {
 	a, _ := newTestApp(t)
+	libID, err := a.AddLibrary("测试词库")
+	if err != nil {
+		t.Fatalf("创建测试词库失败: %v", err)
+	}
 	if err := a.store.EnsureDefaultReviewPlan(a.cfg); err != nil {
 		t.Fatalf("初始化默认复习计划失败: %v", err)
 	}
@@ -190,11 +208,17 @@ func TestReviewPlanLifecycle(t *testing.T) {
 	if len(plans) != 1 || plans[0].Name != storage.DefaultReviewPlanName || !plans[0].IsDefault || !plans[0].IsActive {
 		t.Fatalf("默认复习计划不符合预期: %+v", plans)
 	}
+	if len(plans[0].LibraryIDs) != 1 || plans[0].LibraryIDs[0] != libID {
+		t.Fatalf("默认复习计划应绑定创建时已有的词库: %+v", plans[0])
+	}
 	defaultID := plans[0].ID
 	defaultCfg := plans[0].Config
 
 	customCfg := scheduler.Config{Enabled: true, IntervalMin: 15, ActiveStart: 8, ActiveEnd: 23, DailyMax: 8}
-	customID, err := a.CreateReviewPlan("考前冲刺计划", customCfg)
+	if _, err := a.CreateReviewPlan("没有词库的计划", customCfg, nil); err == nil {
+		t.Fatal("创建计划时至少应绑定一个词库")
+	}
+	customID, err := a.CreateReviewPlan("考前冲刺计划", customCfg, []int64{libID})
 	if err != nil {
 		t.Fatalf("创建自定义计划失败: %v", err)
 	}
@@ -216,8 +240,11 @@ func TestReviewPlanLifecycle(t *testing.T) {
 
 	updatedCfg := customCfg
 	updatedCfg.IntervalMin = 20
-	if err := a.UpdateReviewPlan(customID, updatedCfg); err != nil {
+	if err := a.UpdateReviewPlan(customID, updatedCfg, []int64{libID}); err != nil {
 		t.Fatalf("更新自定义计划失败: %v", err)
+	}
+	if err := a.UpdateReviewPlan(customID, updatedCfg, nil); err == nil {
+		t.Fatal("更新计划时至少应保留一个词库绑定")
 	}
 	if got := a.GetConfig(); got != updatedCfg {
 		t.Fatalf("更新使用中计划后配置 = %+v, want %+v", got, updatedCfg)
@@ -232,6 +259,90 @@ func TestReviewPlanLifecycle(t *testing.T) {
 	// 删除当前使用中的自定义计划后，应自动切回默认计划。
 	if got := a.GetConfig(); got != defaultCfg {
 		t.Fatalf("删除当前计划后配置 = %+v, want 默认计划 %+v", got, defaultCfg)
+	}
+}
+
+func TestReviewPlanFiltersLibrariesAndDetail(t *testing.T) {
+	a, _ := newTestApp(t)
+	libA, err := a.AddLibrary("词库A")
+	if err != nil {
+		t.Fatalf("创建词库A失败: %v", err)
+	}
+	libB, err := a.AddLibrary("词库B")
+	if err != nil {
+		t.Fatalf("创建词库B失败: %v", err)
+	}
+	if err := a.store.EnsureDefaultReviewPlan(a.cfg); err != nil {
+		t.Fatalf("初始化默认计划失败: %v", err)
+	}
+	if err := a.AddWord(libA, "apple", "苹果", "", ""); err != nil {
+		t.Fatalf("添加 apple 失败: %v", err)
+	}
+	if err := a.AddWord(libB, "banana", "香蕉", "", ""); err != nil {
+		t.Fatalf("添加 banana 失败: %v", err)
+	}
+
+	customID, err := a.CreateReviewPlan("只复习词库A", a.cfg, []int64{libA})
+	if err != nil {
+		t.Fatalf("创建计划失败: %v", err)
+	}
+	if err := a.ActivateReviewPlan(customID); err != nil {
+		t.Fatalf("启用计划失败: %v", err)
+	}
+	if !a.triggerQuiz() {
+		t.Fatal("自定义计划绑定的词库里应有到期单词")
+	}
+	if a.pending == nil || a.pending.Word != "apple" {
+		t.Fatalf("只绑定词库A时应抽查 apple，实际 pending=%+v", a.pending)
+	}
+	if res := a.SubmitAnswer("苹果"); !res.Correct {
+		t.Fatalf("apple 答案应判对: %+v", res)
+	}
+
+	// banana 仍到期，但不属于当前计划绑定的词库，不应被抽查。
+	if a.triggerQuiz() {
+		t.Fatalf("不应抽查未绑定词库中的 banana，pending=%+v", a.pending)
+	}
+	detail, err := a.GetReviewPlanDetail(customID)
+	if err != nil || detail == nil {
+		t.Fatalf("读取计划详情失败: detail=%+v err=%v", detail, err)
+	}
+	if len(detail.Plan.LibraryIDs) != 1 || detail.Plan.LibraryIDs[0] != libA {
+		t.Fatalf("详情返回的绑定词库不符合预期: %+v", detail.Plan.LibraryIDs)
+	}
+	if p := detail.Progress; p.TotalWords != 1 || p.DueWords != 0 || p.ReviewedWords != 1 || p.MasteredWords != 0 {
+		t.Fatalf("自定义计划进度不符合预期: %+v", p)
+	}
+
+	// 默认计划在创建时绑定了两个词库（apple 已复习，banana 仍到期）。
+	plans, _ := a.ListReviewPlans()
+	var defaultID int64
+	for _, p := range plans {
+		if p.IsDefault {
+			defaultID = p.ID
+			if len(p.LibraryIDs) != 2 {
+				t.Fatalf("默认计划应绑定两个词库: %+v", p.LibraryIDs)
+			}
+		}
+	}
+	if defaultID == 0 {
+		t.Fatal("找不到默认计划")
+	}
+	if err := a.ActivateReviewPlan(defaultID); err != nil {
+		t.Fatalf("切回默认计划失败: %v", err)
+	}
+	if !a.triggerQuiz() {
+		t.Fatal("默认计划应能抽查到仍到期的 banana")
+	}
+	if a.pending == nil || a.pending.Word != "banana" {
+		t.Fatalf("默认计划应抽查 banana，实际 pending=%+v", a.pending)
+	}
+	defaultDetail, err := a.GetReviewPlanDetail(defaultID)
+	if err != nil {
+		t.Fatalf("读取默认计划详情失败: %v", err)
+	}
+	if p := defaultDetail.Progress; p.TotalWords != 2 || p.DueWords != 1 || p.ReviewedWords != 1 || p.MasteredWords != 0 {
+		t.Fatalf("默认计划进度不符合预期: %+v", p)
 	}
 }
 
