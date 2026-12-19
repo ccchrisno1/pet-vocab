@@ -235,15 +235,14 @@ EventsOn && EventsOn('pet:tapped', doPetTapped);
 // 兜底：窗口可交互时 DOM click 也能摸头
 pet.addEventListener('click', doPetTapped);
 
-// 右键宠物 → 打开独立的设置窗口（标准 PC 窗口）
+// 右键宠物 → 弹出原生菜单（设置 / 退出）
 pet.addEventListener('contextmenu', async (e) => {
   e.preventDefault();
-  if (!backend || !backend.OpenSettings) return;
+  if (!backend || !backend.OpenPetContextMenu) return;
   try {
-    await backend.OpenSettings();
+    await backend.OpenPetContextMenu();
   } catch (err) {
-    console.warn('打开设置窗口失败', err);
-    showSpeech('打开设置失败', 2000);
+    console.warn('打开右键菜单失败', err);
   }
 });
 

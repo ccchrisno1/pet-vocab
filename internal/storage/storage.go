@@ -65,6 +65,26 @@ func (s *Store) migrate() error {
 			key   TEXT PRIMARY KEY,
 			value TEXT NOT NULL
 		)`,
+		`CREATE TABLE IF NOT EXISTS libraries (
+			id         INTEGER PRIMARY KEY AUTOINCREMENT,
+			name       TEXT NOT NULL UNIQUE,
+			is_default INTEGER NOT NULL DEFAULT 0,
+			sort_order INTEGER NOT NULL DEFAULT 0
+		)`,
+		`CREATE TABLE IF NOT EXISTS library_words (
+			library_id INTEGER NOT NULL,
+			word       TEXT NOT NULL,
+			PRIMARY KEY (library_id, word)
+		)`,
+		`CREATE TABLE IF NOT EXISTS review_plans (
+			id         INTEGER PRIMARY KEY AUTOINCREMENT,
+			name       TEXT NOT NULL UNIQUE,
+			config     TEXT NOT NULL,
+			is_default INTEGER NOT NULL DEFAULT 0,
+			is_active  INTEGER NOT NULL DEFAULT 0,
+			sort_order INTEGER NOT NULL DEFAULT 0
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_library_words_word ON library_words(word)`,
 		`CREATE INDEX IF NOT EXISTS idx_cards_due ON cards(due_at)`,
 	}
 	for _, q := range stmts {
@@ -154,6 +174,9 @@ func (s *Store) DeleteWord(word string) error {
 	// Commit 成功后 Rollback 是空操作；失败路径由 defer 回滚。
 	defer tx.Rollback()
 
+	if _, err := tx.Exec(`DELETE FROM library_words WHERE word=?`, word); err != nil {
+		return err
+	}
 	if _, err := tx.Exec(`DELETE FROM dictionary WHERE word=?`, word); err != nil {
 		return err
 	}

@@ -26,15 +26,25 @@ func newTestApp(t *testing.T) (*App, *storage.Store) {
 	return a, st
 }
 
+func mustCreateTestLibrary(t *testing.T, a *App) int64 {
+	t.Helper()
+	id, err := a.store.CreateLibrary("测试词库", false, 0)
+	if err != nil {
+		t.Fatalf("创建测试词库失败: %v", err)
+	}
+	return id
+}
+
 func TestQuizLoop(t *testing.T) {
 	a, _ := newTestApp(t)
+	libID := mustCreateTestLibrary(t, a)
 
 	// 空词库：没有到期的词，不弹出测验。
 	if a.triggerQuiz() {
 		t.Fatal("空词库不应触发抽查")
 	}
 
-	if err := a.AddWord("apple", "苹果, 苹果公司", "n.", "例句 hello apple"); err != nil {
+	if err := a.AddWord(libID, "apple", "苹果, 苹果公司", "n.", "例句 hello apple"); err != nil {
 		t.Fatalf("添加单词失败: %v", err)
 	}
 	// 新词立即到期，应能弹出。
@@ -73,19 +83,20 @@ func TestQuizLoop(t *testing.T) {
 
 func TestDeletePendingWord(t *testing.T) {
 	a, _ := newTestApp(t)
-	if err := a.AddWord("apple", "苹果", "", ""); err != nil {
+	libID := mustCreateTestLibrary(t, a)
+	if err := a.AddWord(libID, "apple", "苹果", "", ""); err != nil {
 		t.Fatalf("添加单词失败: %v", err)
 	}
 	if !a.triggerQuiz() {
 		t.Fatal("应能触发抽查")
 	}
-	if err := a.DeleteWord("apple"); err != nil {
+	if err := a.DeleteWord(libID, "apple"); err != nil {
 		t.Fatalf("删除单词失败: %v", err)
 	}
 	if a.pending != nil {
 		t.Fatal("删除正在抽查的单词后应清空 pending")
 	}
-	items, err := a.ListWords()
+	items, err := a.ListWords(libID)
 	if err != nil || len(items) != 0 {
 		t.Fatalf("删除后词库应为空: items=%+v err=%v", items, err)
 	}
@@ -164,5 +175,112 @@ func TestSettingsChildEnv(t *testing.T) {
 	}
 	if !foundMode || !foundPID {
 		t.Fatalf("子进程环境缺少模式或父进程 PID: mode=%v pid=%v", foundMode, foundPID)
+	}
+}
+
+func TestReviewPlanLifecycle(t *testing.T) {
+	a, _ := newTestApp(t)
+	if err := a.store.EnsureDefaultReviewPlan(a.cfg); err != nil {
+		t.Fatalf("初始化默认复习计划失败: %v", err)
+	}
+	plans, err := a.ListReviewPlans()
+	if err != nil {
+		t.Fatalf("列出复习计划失败: %v", err)
+	}
+	if len(plans) != 1 || plans[0].Name != storage.DefaultReviewPlanName || !plans[0].IsDefault || !plans[0].IsActive {
+		t.Fatalf("默认复习计划不符合预期: %+v", plans)
+	}
+	defaultID := plans[0].ID
+	defaultCfg := plans[0].Config
+
+	customCfg := scheduler.Config{Enabled: true, IntervalMin: 15, ActiveStart: 8, ActiveEnd: 23, DailyMax: 8}
+	customID, err := a.CreateReviewPlan("考前冲刺计划", customCfg)
+	if err != nil {
+		t.Fatalf("创建自定义计划失败: %v", err)
+	}
+	if err := a.ActivateReviewPlan(customID); err != nil {
+		t.Fatalf("切换复习计划失败: %v", err)
+	}
+	if got := a.GetConfig(); got != customCfg {
+		t.Fatalf("切换后配置 = %+v, want %+v", got, customCfg)
+	}
+	plans, _ = a.ListReviewPlans()
+	for _, p := range plans {
+		if p.ID == customID && !p.IsActive {
+			t.Fatal("自定义计划切换后应处于使用中")
+		}
+		if p.ID == defaultID && p.IsActive {
+			t.Fatal("默认计划在切换后不应仍为使用中")
+		}
+	}
+
+	updatedCfg := customCfg
+	updatedCfg.IntervalMin = 20
+	if err := a.UpdateReviewPlan(customID, updatedCfg); err != nil {
+		t.Fatalf("更新自定义计划失败: %v", err)
+	}
+	if got := a.GetConfig(); got != updatedCfg {
+		t.Fatalf("更新使用中计划后配置 = %+v, want %+v", got, updatedCfg)
+	}
+
+	if err := a.DeleteReviewPlan(defaultID); err == nil {
+		t.Fatal("默认复习计划不应允许删除")
+	}
+	if err := a.DeleteReviewPlan(customID); err != nil {
+		t.Fatalf("删除自定义计划失败: %v", err)
+	}
+	// 删除当前使用中的自定义计划后，应自动切回默认计划。
+	if got := a.GetConfig(); got != defaultCfg {
+		t.Fatalf("删除当前计划后配置 = %+v, want 默认计划 %+v", got, defaultCfg)
+	}
+}
+
+func TestLibraryLifecycle(t *testing.T) {
+	a, _ := newTestApp(t)
+	lib1 := mustCreateTestLibrary(t, a)
+	if err := a.AddWord(lib1, "apple", "苹果, 苹果公司", "", ""); err != nil {
+		t.Fatalf("添加 apple 失败: %v", err)
+	}
+	if err := a.AddWord(lib1, "banana", "香蕉", "", ""); err != nil {
+		t.Fatalf("添加 banana 失败: %v", err)
+	}
+	libs, err := a.ListLibraries()
+	if err != nil {
+		t.Fatalf("列出词库失败: %v", err)
+	}
+	if len(libs) != 1 || libs[0].WordCount != 2 {
+		t.Fatalf("词库列表不符合预期: %+v", libs)
+	}
+
+	lib2, err := a.AddLibrary("第二词库")
+	if err != nil {
+		t.Fatalf("新建词库失败: %v", err)
+	}
+	if err := a.AddWord(lib2, "apple", "苹果", "", ""); err != nil {
+		t.Fatalf("向第二词库添加 apple 失败: %v", err)
+	}
+
+	// 从第一个词库删除 apple：它还在第二个词库，记忆卡不能被删。
+	if err := a.DeleteWord(lib1, "apple"); err != nil {
+		t.Fatalf("从第一个词库删除 apple 失败: %v", err)
+	}
+	items1, _ := a.ListWords(lib1)
+	if len(items1) != 1 || items1[0].Word != "banana" {
+		t.Fatalf("第一个词库删除后内容不符合预期: %+v", items1)
+	}
+	items2, _ := a.ListWords(lib2)
+	if len(items2) != 1 || items2[0].Word != "apple" {
+		t.Fatalf("第二个词库内容不符合预期: %+v", items2)
+	}
+	if card, _ := a.store.GetCard("apple"); card == nil {
+		t.Fatal("apple 仍属于另一个词库时，记忆卡不应被删除")
+	}
+
+	// 删除第二个词库后，apple 不再属于任何词库，记忆卡应被清理。
+	if err := a.DeleteLibrary(lib2); err != nil {
+		t.Fatalf("删除第二词库失败: %v", err)
+	}
+	if card, _ := a.store.GetCard("apple"); card != nil {
+		t.Fatal("apple 不再属于任何词库时，记忆卡应被删除")
 	}
 }

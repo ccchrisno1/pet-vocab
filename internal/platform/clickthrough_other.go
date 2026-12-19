@@ -41,6 +41,9 @@ func MoveWindowToPosition(hwnd uintptr, x, y int32) {}
 // ActivateWindowByTitle 非 Windows 空实现。
 func ActivateWindowByTitle(title string) bool { return false }
 
+// ShowPetContextMenu 非 Windows 空实现。
+func ShowPetContextMenu(hwnd uintptr) int { return 0 }
+
 // WaitForProcessExit 非 Windows 空实现：永久阻塞（手动等父进程退出只在 Windows 上实现）。
 func WaitForProcessExit(pid int) { select {} }
 

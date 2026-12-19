@@ -4,9 +4,19 @@ import {scheduler} from '../models';
 import {storage} from '../models';
 import {scoring} from '../models';
 
-export function AddWord(arg1:string,arg2:string,arg3:string,arg4:string):Promise<void>;
+export function ActivateReviewPlan(arg1:number):Promise<void>;
 
-export function DeleteWord(arg1:string):Promise<void>;
+export function AddLibrary(arg1:string):Promise<number>;
+
+export function AddWord(arg1:number,arg2:string,arg3:string,arg4:string,arg5:string):Promise<void>;
+
+export function CreateReviewPlan(arg1:string,arg2:scheduler.Config):Promise<number>;
+
+export function DeleteLibrary(arg1:number):Promise<void>;
+
+export function DeleteReviewPlan(arg1:number):Promise<void>;
+
+export function DeleteWord(arg1:number,arg2:string):Promise<void>;
 
 export function DockPet():Promise<void>;
 
@@ -18,9 +28,17 @@ export function GetWordDetail(arg1:string):Promise<string>;
 
 export function ImportWords(arg1:string):Promise<number>;
 
-export function ListWords():Promise<Array<storage.WordItem>>;
+export function ListLibraries():Promise<Array<storage.Library>>;
+
+export function ListReviewPlans():Promise<Array<storage.ReviewPlan>>;
+
+export function ListWords(arg1:number):Promise<Array<storage.WordItem>>;
+
+export function OpenPetContextMenu():Promise<void>;
 
 export function OpenSettings():Promise<void>;
+
+export function QuitApp():Promise<void>;
 
 export function QuizDismissed():Promise<void>;
 
@@ -35,3 +53,5 @@ export function SkipCurrent():Promise<void>;
 export function SubmitAnswer(arg1:string):Promise<scoring.Result>;
 
 export function UpdatePetRect(arg1:number,arg2:number,arg3:number,arg4:number):Promise<void>;
+
+export function UpdateReviewPlan(arg1:number,arg2:scheduler.Config):Promise<void>;

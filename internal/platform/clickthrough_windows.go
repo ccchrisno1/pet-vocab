@@ -28,6 +28,12 @@ var (
 	procGetMonitorInfoW     = user32.NewProc("GetMonitorInfoW")
 	procShowWindow          = user32.NewProc("ShowWindow")
 	procSetForegroundWindow = user32.NewProc("SetForegroundWindow")
+	procCreatePopupMenu     = user32.NewProc("CreatePopupMenu")
+	procAppendMenuW         = user32.NewProc("AppendMenuW")
+	procTrackPopupMenu      = user32.NewProc("TrackPopupMenu")
+	procDestroyMenu         = user32.NewProc("DestroyMenu")
+	procPostMessageW        = user32.NewProc("PostMessageW")
+	procSendMessageW        = user32.NewProc("SendMessageW")
 
 	kernel32                = syscall.NewLazyDLL("kernel32.dll")
 	procOpenProcess         = kernel32.NewProc("OpenProcess")
@@ -63,6 +69,14 @@ const (
 	swRestore               = 9
 	synchronize             = 0x00100000
 	waitInfinite            = 0xFFFFFFFF
+
+	// 原生右键菜单
+	mfString         = 0x00000000
+	tpmRightButton   = 0x0002
+	tpmReturnCmd     = 0x0100
+	wmNull           = 0x0000
+	wmApp            = 0x8000
+	wmPetContextMenu = wmApp + 1
 
 	tapMoveSlop = 4 // 按下到松开位移小于该值才算“点击”（否则算拖动）
 
@@ -183,6 +197,53 @@ func ActivateWindowByTitle(title string) bool {
 	procShowWindow.Call(hwnd, swRestore)
 	procSetForegroundWindow.Call(hwnd)
 	return true
+}
+
+// ShowPetContextMenu 在屏幕坐标鼠标位置弹出桌宠原生右键菜单。
+// 返回 1 表示选择了“设置”，2 表示选择了“退出”，0 表示取消。
+//
+// TrackPopupMenu 必须在拥有窗口的 UI 线程上运行，所以这里用 SendMessage
+// 把真正的弹出动作交给窗口过程（petWndProc 里的 wmPetContextMenu 分支）执行，
+// 并同步等待用户选择后返回命令 id。
+func ShowPetContextMenu(hwnd uintptr) int {
+	if hwnd == 0 {
+		return 0
+	}
+	cmd, _, _ := procSendMessageW.Call(hwnd, wmPetContextMenu, 0, 0)
+	return int(cmd)
+}
+
+// showPetContextMenuOnUIThread 只能在窗口所属线程（窗口过程里）调用。
+func showPetContextMenuOnUIThread(hwnd uintptr) int {
+	menu, _, _ := procCreatePopupMenu.Call()
+	if menu == 0 {
+		return 0
+	}
+	defer procDestroyMenu.Call(menu)
+
+	settingsLabel, err := syscall.UTF16PtrFromString("设置")
+	if err != nil {
+		return 0
+	}
+	exitLabel, err := syscall.UTF16PtrFromString("退出")
+	if err != nil {
+		return 0
+	}
+	procAppendMenuW.Call(menu, mfString, 1, uintptr(unsafe.Pointer(settingsLabel)))
+	procAppendMenuW.Call(menu, mfString, 2, uintptr(unsafe.Pointer(exitLabel)))
+
+	var pt point
+	procGetCursorPos.Call(uintptr(unsafe.Pointer(&pt)))
+	// 弹出菜单前把宠物窗口设为前台，保证点击菜单外区域时菜单能正常关闭。
+	procSetForegroundWindow.Call(hwnd)
+	cmd, _, _ := procTrackPopupMenu.Call(
+		menu,
+		uintptr(tpmRightButton|tpmReturnCmd),
+		uintptr(pt.X), uintptr(pt.Y),
+		0, hwnd, 0)
+	// MSDN 建议：TrackPopupMenu 之后向 owner 投递一个无害消息，避免菜单残留。
+	procPostMessageW.Call(hwnd, wmNull, 0, 0)
+	return int(cmd)
 }
 
 // WaitForProcessExit 阻塞直到 pid 对应的进程退出（用于子窗口跟随主进程关闭）。
@@ -332,13 +393,14 @@ func HidePetToRightEdge(hwnd uintptr) bool {
 // ⚠️ 不碰 SetWindowPos(SWP_FRAMECHANGED)、不改渲染，避免触发 Wails DirectComposition 纯黑客户区。
 
 var (
-	hitMu      sync.Mutex
-	origProc   uintptr
-	subclassed bool
-	petRect    Rect
-	rectValid  bool
-	clickCb    func()
-	activeHwnd uintptr
+	hitMu         sync.Mutex
+	origProc      uintptr
+	subclassed    bool
+	hitTestActive bool // 当前是否处于闲置态命中测试（关闭时仍保留子类化以处理右键菜单消息）
+	petRect       Rect
+	rectValid     bool
+	clickCb       func()
+	activeHwnd    uintptr
 
 	lastTransparent bool // 上一次穿透状态，去重避免重复 SetWindowLong
 	interactStop    chan struct{}
@@ -375,6 +437,7 @@ func EnableHitTest(hwnd uintptr, onClick func(), _ /*onDrag 预留*/ func()) {
 
 	hitMu.Lock()
 	activeHwnd = hwnd
+	hitTestActive = true
 	hitMu.Unlock()
 
 	// 分层窗口是透明渲染前提，保证开着；初始进入“穿透”态（鼠标不在宠物上）。
@@ -412,10 +475,9 @@ func DisableHitTest() {
 
 	hwnd := MainWindowHandle()
 	hitMu.Lock()
-	op := origProc
-	sc := subclassed
-	subclassed = false
-	origProc = 0
+	// 注意：不恢复原 WNDPROC。保留子类化是为了在测验卡显示时也能在 UI 线程弹右键菜单；
+	// hitTestActive=false 时 petWndProc 会把所有消息原样转发给原窗口过程。
+	hitTestActive = false
 	rectValid = false
 	activeHwnd = 0
 	pressArmed = false
@@ -423,16 +485,12 @@ func DisableHitTest() {
 	hitMu.Unlock()
 
 	if hwnd != 0 {
-		if sc && op != 0 {
-			procSetWindowLongPtrW.Call(hwnd, uintPtrFromInt32(gwlWndProc), op)
-			logf("DisableHitTest: 已恢复原 WNDPROC=0x%X", op)
-		}
 		// 弹卡/设置：整窗可交互（关穿透），输入框按钮才可点
 		ex, _, _ := procGetWindowLongPtrW.Call(hwnd, uintPtrFromInt32(gwlExStyle))
 		ex &^= uintptr(wsExTransparent)
 		procSetWindowLongPtrW.Call(hwnd, uintPtrFromInt32(gwlExStyle), ex)
 		lastTransparent = false
-		logf("DisableHitTest: 关穿透，整窗可交互")
+		logf("DisableHitTest: 关穿透，整窗可交互（保留窗口过程子类化）")
 	}
 }
 
@@ -643,39 +701,48 @@ func stopInteractWatcher() {
 }
 
 func petWndProc(hwnd uintptr, msg uint32, wparam, lparam uintptr) uintptr {
-	switch msg {
-	case wmNCHitTest:
-		// lparam = 屏幕坐标。宠物区返回 HTCAPTION：点击被当“非客户区”处理，
-		// 不会进 WebView（避免和轮询点击重复），并顺势触发小手光标。
-		// 注意：不靠它驱动拖动（穿透窗口上这条消息常常根本不来），拖动由轮询负责。
-		x := int32(int16(lparam & 0xFFFF))
-		y := int32(int16((lparam >> 16) & 0xFFFF))
-		prs, ok := petRectScreen(hwnd)
-		if ok && inPetScreen(x, y, prs) {
-			return uintptr(htCaption)
-		}
-		return uintPtrFromInt32(-1) // HTTRANSPARENT
-
-	case wmSetCursor:
-		// lparam 低字 = 命中码；宠物区(HTCAPTION)显示小手
-		ht := int32(lparam & 0xFFFF)
-		if ht == htCaption {
-			hc, _, _ := procLoadCursorW.Call(0, uintptr(idcHand))
-			procSetCursor.Call(hc)
-			return 1
-		}
-
-	case 0x00A1: // WM_NCLBUTTONDOWN
-		// 命中宠物(HTCAPTION)时：拦下并 return 0，抑制系统进入“模态拖动循环”，
-		// 改由轮询自己移动窗口（系统模态循环与穿透样式切换会打架，日志已证实拖不动）。
-		if int32(wparam) == htCaption {
-			return 0
-		}
+	// 右键菜单必须在窗口所属的 UI 线程上弹出；Go 绑定方法通过 SendMessage 发来这个自定义消息。
+	if msg == wmPetContextMenu {
+		return uintptr(showPetContextMenuOnUIThread(hwnd))
 	}
 
 	hitMu.Lock()
+	active := hitTestActive
 	op := origProc
 	hitMu.Unlock()
+
+	if active {
+		switch msg {
+		case wmNCHitTest:
+			// lparam = 屏幕坐标。宠物区返回 HTCAPTION：点击被当“非客户区”处理，
+			// 不会进 WebView（避免和轮询点击重复），并顺势触发小手光标。
+			// 注意：不靠它驱动拖动（穿透窗口上这条消息常常根本不来），拖动由轮询负责。
+			x := int32(int16(lparam & 0xFFFF))
+			y := int32(int16((lparam >> 16) & 0xFFFF))
+			prs, ok := petRectScreen(hwnd)
+			if ok && inPetScreen(x, y, prs) {
+				return uintptr(htCaption)
+			}
+			return uintPtrFromInt32(-1) // HTTRANSPARENT
+
+		case wmSetCursor:
+			// lparam 低字 = 命中码；宠物区(HTCAPTION)显示小手
+			ht := int32(lparam & 0xFFFF)
+			if ht == htCaption {
+				hc, _, _ := procLoadCursorW.Call(0, uintptr(idcHand))
+				procSetCursor.Call(hc)
+				return 1
+			}
+
+		case 0x00A1: // WM_NCLBUTTONDOWN
+			// 命中宠物(HTCAPTION)时：拦下并 return 0，抑制系统进入“模态拖动循环”，
+			// 改由轮询自己移动窗口（系统模态循环与穿透样式切换会打架，日志已证实拖不动）。
+			if int32(wparam) == htCaption {
+				return 0
+			}
+		}
+	}
+
 	if op != 0 {
 		r, _, _ := procCallWindowProcW.Call(op, hwnd, uintptr(msg), wparam, lparam)
 		return r

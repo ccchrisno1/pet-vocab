@@ -81,6 +81,14 @@ func (a *App) startup(ctx context.Context) {
 	// 读取已保存的配置，首次运行时使用默认配置
 	a.cfg = a.loadConfig()
 
+	// 首次运行/升级：创建两个默认词库和默认的“艾宾浩斯复习计划”（幂等）。
+	if err := a.store.SeedDefaultLibraries(); err != nil {
+		logging.Warnf("初始化默认词库失败: %v", err)
+	}
+	if err := a.store.EnsureDefaultReviewPlan(a.cfg); err != nil {
+		logging.Warnf("初始化默认复习计划失败: %v", err)
+	}
+
 	if a.settingsOnly {
 		logging.Infof("PetVocab 设置窗口后端已启动，pid=%d，数据库=%s", os.Getpid(), dbPath)
 		if a.parentPID > 0 {
@@ -114,6 +122,10 @@ func (a *App) startup(ctx context.Context) {
 }
 
 func (a *App) shutdown(ctx context.Context) {
+	if !a.settingsOnly {
+		// 退出桌宠（包括右键菜单“退出”）时，一并结束设置窗口进程。
+		a.stopSettingsChild()
+	}
 	if a.scheduler != nil {
 		a.scheduler.Stop()
 	}
@@ -121,6 +133,18 @@ func (a *App) shutdown(ctx context.Context) {
 		a.store.Close()
 	}
 	logging.Infof("PetVocab 后端已关闭")
+}
+
+// stopSettingsChild 结束由本进程启动的设置窗口进程（如果还在运行）。
+func (a *App) stopSettingsChild() {
+	a.settingsMu.Lock()
+	proc := a.settingsProc
+	a.settingsProc = nil
+	a.settingsMu.Unlock()
+	if proc != nil {
+		_ = proc.Kill()
+		logging.Infof("已结束设置窗口进程")
+	}
 }
 
 // watchExternalChanges 在桌宠进程中轮询数据库，接收设置窗口（独立进程）的改动：
@@ -321,6 +345,40 @@ func (a *App) RequestQuiz() error {
 	return nil
 }
 
+// QuitApp 退出桌宠进程；shutdown 里会同时结束设置窗口子进程。
+func (a *App) QuitApp() {
+	if a.settingsOnly {
+		return
+	}
+	logging.Infof("用户选择退出 PetVocab")
+	if a.ctx != nil {
+		runtime.Quit(a.ctx)
+	}
+}
+
+// OpenPetContextMenu 在桌宠窗口弹出原生右键菜单：设置 / 退出。
+// 菜单命令由 Win32 TrackPopupMenu 返回，用户点击后阻塞结束。
+func (a *App) OpenPetContextMenu() {
+	if a.settingsOnly {
+		return
+	}
+	hwnd := platform.MainWindowHandle()
+	if hwnd == 0 {
+		return
+	}
+	logging.Infof("打开桌宠右键菜单")
+	cmd := platform.ShowPetContextMenu(hwnd)
+	logging.Infof("桌宠右键菜单选择: %d", cmd)
+	switch cmd {
+	case 1: // 设置
+		if err := a.OpenSettings(); err != nil {
+			logging.Errorf("打开设置窗口失败: %v", err)
+		}
+	case 2: // 退出
+		a.QuitApp()
+	}
+}
+
 // OpenSettings 打开（或激活）设置窗口。
 // Wails v2 单个进程只有一个窗口，所以这里启动同一个 exe 的第二个进程（设置模式），
 // 得到真正的独立窗口：标准标题栏、可缩放、可最小化/关闭，也不受桌宠透明穿透影响。
@@ -446,8 +504,16 @@ func (a *App) SubmitAnswer(userInput string) scoring.Result {
 	return result
 }
 
-// AddWord 用户手动添加一个生词。acceptedCSV 可用 , 、 ， 或 / 分隔多个释义。
-func (a *App) AddWord(word, acceptedCSV, pos, detail string) error {
+// AddWord 向指定词库添加一个生词（同名词会更新释义/详情）。
+// acceptedCSV 可用 , 、 ， 或 / 分隔多个释义。
+func (a *App) AddWord(libraryID int64, word, acceptedCSV, pos, detail string) error {
+	lib, err := a.store.GetLibrary(libraryID)
+	if err != nil {
+		return err
+	}
+	if lib == nil {
+		return fmt.Errorf("词库不存在")
+	}
 	word = strings.TrimSpace(word)
 	if word == "" {
 		return fmt.Errorf("单词不能为空")
@@ -456,14 +522,18 @@ func (a *App) AddWord(word, acceptedCSV, pos, detail string) error {
 	if len(accepted) == 0 {
 		return fmt.Errorf("请至少填写一个可接受的中文释义")
 	}
-	err := a.store.UpsertWord(storage.WordEntry{
+	err = a.store.UpsertWord(storage.WordEntry{
 		Word: word, Accepted: accepted, Pos: strings.TrimSpace(pos), Detail: strings.TrimSpace(detail),
 	})
 	if err != nil {
 		logging.Warnf("添加单词 %s 失败: %v", word, err)
 		return err
 	}
-	logging.Infof("已添加/更新单词: %s", word)
+	if err := a.store.AddWordToLibrary(libraryID, word); err != nil {
+		logging.Warnf("把单词 %s 加入词库 %s 失败: %v", word, lib.Name, err)
+		return err
+	}
+	logging.Infof("已向词库 %q 添加/更新单词: %s", lib.Name, word)
 	return nil
 }
 
@@ -477,6 +547,11 @@ func (a *App) ImportWords(csvPath string) (int, error) {
 
 	r := csv.NewReader(f)
 	rows, err := r.ReadAll()
+	if err != nil {
+		return 0, err
+	}
+	// CSV 导入统一放进“我的词库”；不存在时自动创建。
+	libraryID, err := a.store.GetOrCreateLibrary("我的词库")
 	if err != nil {
 		return 0, err
 	}
@@ -505,33 +580,47 @@ func (a *App) ImportWords(csvPath string) (int, error) {
 			logging.Warnf("导入 %s 失败: %v", word, err)
 			continue
 		}
+		if err := a.store.AddWordToLibrary(libraryID, word); err != nil {
+			logging.Warnf("导入 %s 到词库失败: %v", word, err)
+			continue
+		}
 		count++
 	}
 	logging.Infof("CSV 导入完成: 成功 %d 个（%s）", count, csvPath)
 	return count, nil
 }
 
-// ListWords 返回当前词库（含到期时间），供设置页展示。
-func (a *App) ListWords() ([]storage.WordItem, error) {
+// ListWords 返回指定词库里的单词（含到期时间），供设置页展示。
+func (a *App) ListWords(libraryID int64) ([]storage.WordItem, error) {
 	if a.store == nil {
 		return []storage.WordItem{}, nil
 	}
-	return a.store.ListWords()
+	return a.store.ListWordsByLibrary(libraryID)
 }
 
-// DeleteWord 删除一个单词及其记忆卡。若它正在被抽查，会清空当前卡并通知前端收起。
-func (a *App) DeleteWord(word string) error {
+// DeleteWord 从指定词库删除一个单词。只有它不再属于任何词库时才删除记忆卡。
+// 若它正在被抽查且已从所有词库移除，会清空当前卡并通知前端收起。
+func (a *App) DeleteWord(libraryID int64, word string) error {
+	lib, err := a.store.GetLibrary(libraryID)
+	if err != nil {
+		return err
+	}
+	if lib == nil {
+		return fmt.Errorf("词库不存在")
+	}
 	word = strings.TrimSpace(word)
 	if word == "" {
 		return fmt.Errorf("单词不能为空")
 	}
-	if err := a.store.DeleteWord(word); err != nil {
-		logging.Warnf("删除单词 %s 失败: %v", word, err)
+	if err := a.store.DeleteWordFromLibrary(libraryID, word); err != nil {
+		logging.Warnf("从词库 %q 删除单词 %s 失败: %v", lib.Name, word, err)
 		return err
 	}
 
+	// 单词还存在于别的词库里时，记忆卡和当前测验继续保留。
+	entry, _ := a.store.GetWord(word)
 	a.mu.Lock()
-	wasPending := a.pending != nil && a.pending.Word == word
+	wasPending := entry == nil && a.pending != nil && a.pending.Word == word
 	if wasPending {
 		a.pending = nil
 	}
@@ -540,7 +629,136 @@ func (a *App) DeleteWord(word string) error {
 	if wasPending && a.ctx != nil {
 		runtime.EventsEmit(a.ctx, "quiz:cancel")
 	}
-	logging.Infof("已删除单词: %s", word)
+	logging.Infof("已从词库 %q 删除单词: %s", lib.Name, word)
+	return nil
+}
+
+// --- 单词库管理 ---
+
+// ListLibraries 返回所有词库及其单词数量。
+func (a *App) ListLibraries() ([]storage.Library, error) {
+	if a.store == nil {
+		return []storage.Library{}, nil
+	}
+	return a.store.ListLibraries()
+}
+
+// AddLibrary 新建一个自定义词库，返回新词库的 id。
+func (a *App) AddLibrary(name string) (int64, error) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return 0, fmt.Errorf("词库名称不能为空")
+	}
+	id, err := a.store.CreateLibrary(name, false, 0)
+	if err != nil {
+		logging.Warnf("新建词库 %q 失败: %v", name, err)
+		return 0, err
+	}
+	logging.Infof("已新建词库: %s (id=%d)", name, id)
+	return id, nil
+}
+
+// DeleteLibrary 删除一个自定义词库（默认词库不可删除）。
+func (a *App) DeleteLibrary(id int64) error {
+	if err := a.store.DeleteLibrary(id); err != nil {
+		logging.Warnf("删除词库 id=%d 失败: %v", id, err)
+		return err
+	}
+	logging.Infof("已删除词库 id=%d", id)
+	return nil
+}
+
+// --- 复习计划管理 ---
+
+// ListReviewPlans 返回所有复习计划（含内置默认计划和用户自定义计划）。
+func (a *App) ListReviewPlans() ([]storage.ReviewPlan, error) {
+	if a.store == nil {
+		return []storage.ReviewPlan{}, nil
+	}
+	return a.store.ListReviewPlans()
+}
+
+// CreateReviewPlan 新建一个自定义复习计划，返回其 id（创建后默认未激活）。
+func (a *App) CreateReviewPlan(name string, cfg scheduler.Config) (int64, error) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return 0, fmt.Errorf("复习计划名称不能为空")
+	}
+	if err := validateConfig(cfg); err != nil {
+		return 0, err
+	}
+	id, err := a.store.CreateReviewPlan(name, cfg, false)
+	if err != nil {
+		logging.Warnf("新建复习计划 %q 失败: %v", name, err)
+		return 0, err
+	}
+	logging.Infof("已新建复习计划: %s (id=%d)", name, id)
+	return id, nil
+}
+
+// UpdateReviewPlan 修改某个复习计划的配置；如果它是当前使用中的计划，同时热更新调度配置。
+func (a *App) UpdateReviewPlan(id int64, cfg scheduler.Config) error {
+	if err := validateConfig(cfg); err != nil {
+		return err
+	}
+	plan, err := a.store.GetReviewPlan(id)
+	if err != nil {
+		return err
+	}
+	if plan == nil {
+		return fmt.Errorf("复习计划不存在")
+	}
+	if err := a.store.UpdateReviewPlan(id, cfg); err != nil {
+		return err
+	}
+	logging.Infof("已更新复习计划 %q 的配置", plan.Name)
+	if plan.IsActive {
+		return a.SetConfig(cfg)
+	}
+	return nil
+}
+
+// ActivateReviewPlan 切换到指定复习计划，并把它的配置写给桌宠进程热更新。
+func (a *App) ActivateReviewPlan(id int64) error {
+	plan, err := a.store.GetReviewPlan(id)
+	if err != nil {
+		return err
+	}
+	if plan == nil {
+		return fmt.Errorf("复习计划不存在")
+	}
+	if err := a.store.SetActiveReviewPlan(id); err != nil {
+		return err
+	}
+	logging.Infof("已切换到复习计划: %s", plan.Name)
+	return a.SetConfig(plan.Config)
+}
+
+// DeleteReviewPlan 删除自定义复习计划；若删除的是当前计划，则自动切回列表里的第一个计划。
+func (a *App) DeleteReviewPlan(id int64) error {
+	plan, err := a.store.GetReviewPlan(id)
+	if err != nil {
+		return err
+	}
+	if plan == nil {
+		return fmt.Errorf("复习计划不存在")
+	}
+	if err := a.store.DeleteReviewPlan(id); err != nil {
+		return err
+	}
+	logging.Infof("已删除复习计划: %s", plan.Name)
+	if plan.IsActive {
+		plans, err := a.store.ListReviewPlans()
+		if err != nil {
+			return err
+		}
+		if len(plans) > 0 {
+			if err := a.store.SetActiveReviewPlan(plans[0].ID); err != nil {
+				return err
+			}
+			return a.SetConfig(plans[0].Config)
+		}
+	}
 	return nil
 }
 
