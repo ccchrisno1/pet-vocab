@@ -82,8 +82,10 @@ func runPetWindow(assets fs.FS, app *App) {
 		// Windows 专属：透明相关两个标志位
 		Windows: &windows.Options{
 			WebviewIsTransparent: true,  // WebView2 背景透明
-			WindowIsTranslucent:  false, // 窗口透明
+			WindowIsTranslucent:  false, // 由 WebView2 负责透明，不使用整窗透明模式
 			DisableWindowIcon:    true,
+			// 关闭 Wails 无边框窗口默认附加的 DWM 边框 / 投影，否则桌宠周围会看到矩形边框和阴影。
+			DisableFramelessWindowDecorations: true,
 		},
 		// 绑定给前端调用的结构
 		Bind: []interface{}{
