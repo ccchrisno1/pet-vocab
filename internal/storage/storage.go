@@ -270,6 +270,26 @@ func (s *Store) DueCards() ([]*sm2.Card, error) {
 	return out, nil
 }
 
+// NextCard 返回最近将要到期的记忆卡（不限制是否已到期），词库为空时返回 nil。
+// 用于“开始复习”手动提前复习：即使当前没有到期单词，也能马上抽一个词。
+func (s *Store) NextCard() (*sm2.Card, error) {
+	c := &sm2.Card{}
+	var due, last int64
+	err := s.db.QueryRow(
+		`SELECT word,easiness,interval,repetitions,due_at,last_review,lapses,streak
+		   FROM cards ORDER BY due_at ASC LIMIT 1`).
+		Scan(&c.Word, &c.Easiness, &c.Interval, &c.Repetitions, &due, &last, &c.Lapses, &c.Streak)
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	c.DueAt = time.Unix(due, 0)
+	c.LastReview = time.Unix(last, 0)
+	return c, nil
+}
+
 // Stats 返回学习统计（给前端展示）。
 type Stats struct {
 	TotalWords int `json:"totalWords"`

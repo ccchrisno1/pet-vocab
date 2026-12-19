@@ -30,10 +30,6 @@ export function DeleteWord(arg1, arg2) {
   return window['go']['main']['App']['DeleteWord'](arg1, arg2);
 }
 
-export function DockPet() {
-  return window['go']['main']['App']['DockPet']();
-}
-
 export function GetConfig() {
   return window['go']['main']['App']['GetConfig']();
 }
@@ -92,6 +88,10 @@ export function SetConfig(arg1) {
 
 export function SkipCurrent() {
   return window['go']['main']['App']['SkipCurrent']();
+}
+
+export function StartReview() {
+  return window['go']['main']['App']['StartReview']();
 }
 
 export function SubmitAnswer(arg1) {

@@ -284,3 +284,38 @@ func TestLibraryLifecycle(t *testing.T) {
 		t.Fatal("apple 不再属于任何词库时，记忆卡应被删除")
 	}
 }
+
+func TestStartReviewFallsBackToUpcomingCard(t *testing.T) {
+	a, _ := newTestApp(t)
+	libID := mustCreateTestLibrary(t, a)
+	if err := a.AddWord(libID, "apple", "苹果", "", ""); err != nil {
+		t.Fatalf("添加单词失败: %v", err)
+	}
+	if !a.triggerQuiz() {
+		t.Fatal("新词应能被定时抽查")
+	}
+	if res := a.SubmitAnswer("苹果"); !res.Correct {
+		t.Fatalf("答案应判对: %+v", res)
+	}
+	// 答对后今天不再到期。
+	if a.triggerQuiz() {
+		t.Fatal("答对后不应立即到期")
+	}
+	// 但“开始复习”应允许提前复习最近将要到期的词。
+	if !a.StartReview() {
+		t.Fatal("开始复习应能提前抽取未到期的单词")
+	}
+	if a.pending == nil || a.pending.Word != "apple" {
+		t.Fatalf("提前复习应选中 apple, pending=%+v", a.pending)
+	}
+}
+
+func TestStartReviewEmptyVocabulary(t *testing.T) {
+	a, _ := newTestApp(t)
+	if a.StartReview() {
+		t.Fatal("空词库不应弹出测验")
+	}
+	if a.pending != nil {
+		t.Fatal("空词库不应留下 pending")
+	}
+}

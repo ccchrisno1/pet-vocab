@@ -18,8 +18,6 @@ export function DeleteReviewPlan(arg1:number):Promise<void>;
 
 export function DeleteWord(arg1:number,arg2:string):Promise<void>;
 
-export function DockPet():Promise<void>;
-
 export function GetConfig():Promise<scheduler.Config>;
 
 export function GetStats():Promise<storage.Stats>;
@@ -49,6 +47,8 @@ export function SetClickThrough(arg1:boolean):Promise<void>;
 export function SetConfig(arg1:scheduler.Config):Promise<void>;
 
 export function SkipCurrent():Promise<void>;
+
+export function StartReview():Promise<boolean>;
 
 export function SubmitAnswer(arg1:string):Promise<scoring.Result>;
 

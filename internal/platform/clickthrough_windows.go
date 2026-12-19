@@ -225,12 +225,17 @@ func showPetContextMenuOnUIThread(hwnd uintptr) int {
 	if err != nil {
 		return 0
 	}
+	startLabel, err := syscall.UTF16PtrFromString("开始复习")
+	if err != nil {
+		return 0
+	}
 	exitLabel, err := syscall.UTF16PtrFromString("退出")
 	if err != nil {
 		return 0
 	}
-	procAppendMenuW.Call(menu, mfString, 1, uintptr(unsafe.Pointer(settingsLabel)))
-	procAppendMenuW.Call(menu, mfString, 2, uintptr(unsafe.Pointer(exitLabel)))
+	procAppendMenuW.Call(menu, mfString, uintptr(PetMenuStartReview), uintptr(unsafe.Pointer(startLabel)))
+	procAppendMenuW.Call(menu, mfString, uintptr(PetMenuSettings), uintptr(unsafe.Pointer(settingsLabel)))
+	procAppendMenuW.Call(menu, mfString, uintptr(PetMenuExit), uintptr(unsafe.Pointer(exitLabel)))
 
 	var pt point
 	procGetCursorPos.Call(uintptr(unsafe.Pointer(&pt)))
@@ -257,123 +262,6 @@ func WaitForProcessExit(pid int) {
 	}
 	procWaitForSingleObject.Call(h, waitInfinite)
 	procCloseHandle.Call(h)
-}
-
-// ==================== 右侧自动停靠 ====================
-//
-// 默认把桌宠窗口移到工作区最右边之外，只露出宠物左侧一小条；
-// 到抽查时间由 ShowPetForQuiz 把整扇窗移到右下角显示；
-// 用户一旦手动拖动宠物，就退出自动停靠（dockBypass），此后位置完全由用户掌握。
-
-const (
-	dockSliverDip = 28 // 缩在右边缘时露出的宠物宽度（逻辑像素）
-	dockMarginDip = 16 // 探出来时离工作区右下角的距离（逻辑像素）
-)
-
-// DockPetToRightEdge 把宠物窗口停靠到当前显示器工作区右边缘，只露出宠物一小条。
-// 需要前端已上报宠物矩形；没有时按 320 DIP 窗口比例估算。
-func DockPetToRightEdge(hwnd uintptr) bool {
-	if hwnd == 0 {
-		return false
-	}
-
-	hitMu.Lock()
-	if dockBypass {
-		hitMu.Unlock()
-		return false
-	}
-	pr := petRect
-	valid := rectValid
-	hitMu.Unlock()
-
-	work, ok := monitorWorkArea(hwnd)
-	if !ok {
-		return false
-	}
-	wr := GetWindowBounds(hwnd)
-	winW := wr.Right - wr.Left
-	winH := wr.Bottom - wr.Top
-	if winW <= 0 || winH <= 0 {
-		return false
-	}
-
-	scale := GetDPIScale(hwnd)
-	if scale <= 0 {
-		scale = 1
-	}
-	if !valid || pr.Right <= pr.Left {
-		// .pet__face（emoji 本体）在 320 DIP 宽窗口里大约位于 [129, 193]。
-		ratio := float64(winW) / 320.0
-		pr = Rect{Left: int32(129 * ratio), Right: int32(193 * ratio)}
-	}
-	petW := pr.Right - pr.Left
-	sliver := int32(float64(dockSliverDip) * scale)
-	if sliver > petW/2 {
-		sliver = petW / 2
-	}
-	margin := int32(float64(dockMarginDip) * scale)
-
-	// 宠物右边缘越过工作区右边界 petW-sliver 像素，屏幕内只剩左侧 sliver 宽的一条。
-	x := work.Right + petW - sliver - pr.Right
-	y := work.Bottom - winH - margin
-	if y < work.Top {
-		y = work.Top
-	}
-	MoveWindowToPosition(hwnd, x, y)
-
-	hitMu.Lock()
-	dockMode = true
-	dockHidden = true
-	hitMu.Unlock()
-	logInfof("DockPetToRightEdge: 停靠右边缘 x=%d y=%d，露出宠物约 %.0f DIP", x, y, float64(sliver)/scale)
-	return true
-}
-
-// ShowPetForQuiz 如果桌宠处于自动停靠的缩回状态，把窗口移到工作区右下角完整显示。
-func ShowPetForQuiz(hwnd uintptr) bool {
-	if hwnd == 0 {
-		return false
-	}
-	hitMu.Lock()
-	shouldShow := dockMode && dockHidden && !dockBypass
-	hitMu.Unlock()
-	if !shouldShow {
-		return false
-	}
-	work, ok := monitorWorkArea(hwnd)
-	if !ok {
-		return false
-	}
-	wr := GetWindowBounds(hwnd)
-	w := wr.Right - wr.Left
-	h := wr.Bottom - wr.Top
-	scale := GetDPIScale(hwnd)
-	if scale <= 0 {
-		scale = 1
-	}
-	margin := int32(float64(dockMarginDip) * scale)
-	x := work.Right - w - margin
-	y := work.Bottom - h - margin
-	moveWindowTo(hwnd, x, y)
-	hitMu.Lock()
-	dockHidden = false
-	hitMu.Unlock()
-	logInfof("ShowPetForQuiz: 桌宠探出 x=%d y=%d", x, y)
-	return true
-}
-
-// HidePetToRightEdge 在测验结束后把桌宠重新缩回右边缘（仅未手动拖动过时）。
-func HidePetToRightEdge(hwnd uintptr) bool {
-	if hwnd == 0 {
-		return false
-	}
-	hitMu.Lock()
-	shouldHide := dockMode && !dockHidden && !dockBypass
-	hitMu.Unlock()
-	if !shouldHide {
-		return false
-	}
-	return DockPetToRightEdge(hwnd)
 }
 
 // ==================== 悬停切换穿透 + 轮询拖动 ====================
@@ -406,11 +294,6 @@ var (
 	interactStop    chan struct{}
 	interactDone    chan struct{} // 轮询 goroutine 的退出信号（DisableHitTest 等待它真正结束）
 	interactRunning bool
-
-	// 右侧自动停靠（桌宠藏在屏幕右边缘、到点探出来）
-	dockMode   bool // 是否处于自动停靠模式
-	dockHidden bool // 当前是否缩在右边缘
-	dockBypass bool // 用户手动拖动过：不再自动停靠/缩回
 
 	// 拖动/点击状态（仅在轮询 goroutine 内读写，无需加锁）
 	pressArmed  bool
@@ -599,6 +482,7 @@ func tickInteract(hwnd uintptr) {
 	prs, ok := petRectScreen(hwnd)
 	over := ok && inPetScreen(cp.X, cp.Y, prs)
 	down := leftButtonDown()
+	snappedThisTick := false
 
 	// ---- 拖动 / 点击状态机 ----
 	if down {
@@ -617,12 +501,8 @@ func tickInteract(hwnd uintptr) {
 				dy := cp.Y - pressStart.Y
 				if abs32(dx) > tapMoveSlop || abs32(dy) > tapMoveSlop {
 					dragActive = true
-					// 用户开始自由拖动：退出自动停靠，之后不再自动缩回右边缘。
-					hitMu.Lock()
-					dockBypass = true
-					dockMode = false
-					dockHidden = false
-					hitMu.Unlock()
+					// 用户开始自由拖动：清除当前吸附状态，松手后再判断是否吸附到新的边缘。
+					clearSnapForDrag()
 					setTransparent(hwnd, false) // 拖动中确保不穿透
 					logf("拖动开始: 位移超阈值 %d,%d", dx, dy)
 				}
@@ -641,6 +521,8 @@ func tickInteract(hwnd uintptr) {
 		if pressArmed {
 			if dragActive {
 				logf("拖动结束")
+				snapAfterDrag(hwnd)
+				snappedThisTick = true
 			} else {
 				// 位移太小 → 点击（摸头）
 				dx := cp.X - pressStart.X
@@ -658,6 +540,11 @@ func tickInteract(hwnd uintptr) {
 		}
 		pressArmed = false
 		dragActive = false
+	}
+
+	// ---- 边缘吸附的悬停展开 / 离开缩回 ----
+	if !snappedThisTick {
+		updateSnapHover(hwnd, cp, over, dragActive)
 	}
 
 	// ---- 透明区切换（拖动中不切，避免打断）----

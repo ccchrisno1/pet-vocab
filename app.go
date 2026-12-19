@@ -168,7 +168,7 @@ func (a *App) watchExternalChanges(ctx context.Context) {
 			if cur, err := a.store.GetSetting(manualTriggerKey); err == nil && cur != "" && cur != lastTrigger {
 				lastTrigger = cur
 				logging.Infof("收到设置窗口的手动抽查请求")
-				a.triggerQuiz()
+				a.StartReview()
 			}
 		}
 	}
@@ -282,7 +282,46 @@ type QuizPayload struct {
 	Detail string `json:"detail"` // 答错时"看详情"用
 }
 
-// triggerQuiz 找一张到期卡，推给前端弹卡。
+// showQuizCard 把一张记忆卡设为当前待答题，并通知前端弹卡。
+// 返回 true 表示确实弹出了测验卡；已有卡片未完成时返回 false。
+func (a *App) showQuizCard(card *sm2.Card, dueCount int, source string) bool {
+	if a.store == nil || card == nil {
+		return false
+	}
+	a.mu.Lock()
+	if a.pending != nil {
+		pendingWord := a.pending.Word
+		a.mu.Unlock()
+		logging.Debugf("上一张测验卡尚未完成（%s），本次跳过", pendingWord)
+		return false
+	}
+	a.pending = card
+	a.mu.Unlock()
+
+	entry, err := a.store.GetWord(card.Word)
+	if err != nil {
+		logging.Warnf("读取单词 %s 失败: %v", card.Word, err)
+	}
+	pos, detail := "", ""
+	if entry != nil {
+		pos = entry.Pos
+		detail = entry.Detail
+	}
+	// 如果桌宠吸附在屏幕边缘，先完整显示再弹测验卡。
+	if hwnd := platform.MainWindowHandle(); hwnd != 0 {
+		platform.ShowPetForQuiz(hwnd)
+	}
+	// 让前端：宠物跑出来 + 弹测验卡
+	if a.ctx != nil {
+		runtime.EventsEmit(a.ctx, "quiz:show", QuizPayload{
+			Word: card.Word, Pos: pos, Detail: detail,
+		})
+	}
+	logging.Infof("%s: 弹出单词 %s（当前到期 %d 个）", source, card.Word, dueCount)
+	return true
+}
+
+// triggerQuiz 是定时调度器的回调：只抽取到期卡。
 // 返回 true 表示确实弹出了测验卡；没有到期词、已有卡片未完成或出错时返回 false。
 func (a *App) triggerQuiz() bool {
 	if a.store == nil {
@@ -297,39 +336,49 @@ func (a *App) triggerQuiz() bool {
 		logging.Debugf("暂无到期单词，本次跳过")
 		return false
 	}
+	return a.showQuizCard(cards[0], len(cards), "到点抽查")
+}
 
-	a.mu.Lock()
-	if a.pending != nil {
-		pendingWord := a.pending.Word
-		a.mu.Unlock()
-		logging.Debugf("上一张测验卡尚未完成（%s），本次跳过", pendingWord)
+// StartReview 手动开始复习（右键菜单“开始复习” / 设置页“立即抽查”）。
+// 优先抽取到期单词；如果没有到期词但词库里有单词，则提前复习最近将要到期的那一个，
+// 保证用户点击后就能马上开始答题。返回 true 表示已弹出测验卡。
+func (a *App) StartReview() bool {
+	if a.settingsOnly || a.store == nil {
 		return false
 	}
-	card := cards[0]
-	a.pending = card
+	a.mu.Lock()
+	pending := a.pending
 	a.mu.Unlock()
+	if pending != nil {
+		if a.ctx != nil {
+			runtime.EventsEmit(a.ctx, "pet:notice", "还有一道题没完成哦")
+		}
+		return false
+	}
 
-	entry, err := a.store.GetWord(card.Word)
+	cards, err := a.store.DueCards()
 	if err != nil {
-		logging.Warnf("读取单词 %s 失败: %v", card.Word, err)
+		logging.Warnf("查询到期单词失败: %v", err)
+		return false
 	}
-	pos, detail := "", ""
-	if entry != nil {
-		pos = entry.Pos
-		detail = entry.Detail
+	if len(cards) > 0 {
+		return a.showQuizCard(cards[0], len(cards), "开始复习")
 	}
-	// 如果桌宠正缩在屏幕右边缘，先探出来再弹测验卡。
-	if hwnd := platform.MainWindowHandle(); hwnd != 0 {
-		platform.ShowPetForQuiz(hwnd)
+
+	// 没有到期词：提前复习最近将要到期的那一个。
+	card, err := a.store.NextCard()
+	if err != nil {
+		logging.Warnf("查询待复习单词失败: %v", err)
+		return false
 	}
-	// 让前端：宠物跑出来 + 弹测验卡
-	if a.ctx != nil {
-		runtime.EventsEmit(a.ctx, "quiz:show", QuizPayload{
-			Word: card.Word, Pos: pos, Detail: detail,
-		})
+	if card == nil {
+		if a.ctx != nil {
+			runtime.EventsEmit(a.ctx, "pet:notice", "词库还是空的，先去添加单词吧")
+		}
+		return false
 	}
-	logging.Infof("抽查: 弹出单词 %s（当前到期 %d 个）", card.Word, len(cards))
-	return true
+	logging.Infof("开始复习: 暂无到期单词，提前复习 %s", card.Word)
+	return a.showQuizCard(card, 0, "开始复习（提前）")
 }
 
 // RequestQuiz 由设置窗口调用：写入一个请求序号，桌宠进程轮询到后会立即触发一次抽查。
@@ -356,7 +405,7 @@ func (a *App) QuitApp() {
 	}
 }
 
-// OpenPetContextMenu 在桌宠窗口弹出原生右键菜单：设置 / 退出。
+// OpenPetContextMenu 在桌宠窗口弹出原生右键菜单：开始复习 / 设置 / 退出。
 // 菜单命令由 Win32 TrackPopupMenu 返回，用户点击后阻塞结束。
 func (a *App) OpenPetContextMenu() {
 	if a.settingsOnly {
@@ -370,11 +419,13 @@ func (a *App) OpenPetContextMenu() {
 	cmd := platform.ShowPetContextMenu(hwnd)
 	logging.Infof("桌宠右键菜单选择: %d", cmd)
 	switch cmd {
-	case 1: // 设置
+	case platform.PetMenuStartReview:
+		a.StartReview()
+	case platform.PetMenuSettings:
 		if err := a.OpenSettings(); err != nil {
 			logging.Errorf("打开设置窗口失败: %v", err)
 		}
-	case 2: // 退出
+	case platform.PetMenuExit:
 		a.QuitApp()
 	}
 }
@@ -442,17 +493,8 @@ func settingsChildEnv() []string {
 	return out
 }
 
-// DockPet 让桌宠停靠到屏幕右边缘（前端拿到真实宠物矩形后调用一次）。
-func (a *App) DockPet() {
-	if a.settingsOnly {
-		return
-	}
-	if hwnd := platform.MainWindowHandle(); hwnd != 0 {
-		platform.DockPetToRightEdge(hwnd)
-	}
-}
-
-// QuizDismissed 前端在考核完成/关闭测验卡后调用：把桌宠缩回屏幕右边缘。
+// QuizDismissed 前端在考核完成/关闭测验卡后调用：解除测验保持；
+// 如果桌宠吸附在屏幕边缘且鼠标不在附近，就重新缩回边缘。
 // 如果此时已有新测验（pending 非空）则不动，避免把新题缩回去。
 func (a *App) QuizDismissed() {
 	a.mu.Lock()

@@ -232,10 +232,15 @@ function doPetTapped() {
 }
 EventsOn && EventsOn('pet:tapped', doPetTapped);
 
+// 后端提示（例如“开始复习”时没有可复习的单词）
+EventsOn && EventsOn('pet:notice', (text) => {
+  if (text) showSpeech(String(text), 2400);
+});
+
 // 兜底：窗口可交互时 DOM click 也能摸头
 pet.addEventListener('click', doPetTapped);
 
-// 右键宠物 → 弹出原生菜单（设置 / 退出）
+// 右键宠物 → 弹出原生菜单（开始复习 / 设置 / 退出）
 pet.addEventListener('contextmenu', async (e) => {
   e.preventDefault();
   if (!backend || !backend.OpenPetContextMenu) return;
@@ -263,13 +268,8 @@ reportPetRect();
 setTimeout(reportPetRect, 300);
 setTimeout(reportPetRect, 1000);
 
-// 启动：先进入「宠物可点可拖 + 透明区穿透」态；拿到真实宠物矩形后再精确停靠一次右边缘。
+// 启动：先进入「宠物可点可拖 + 透明区穿透」态。
+// 默认停靠右边缘已由 Go 启动时完成；之后靠近任意屏幕边缘会自动吸附，鼠标悬停会完整展开。
 syncInteraction();
-setTimeout(() => {
-  reportPetRect();
-  if (backend && backend.DockPet) {
-    Promise.resolve(backend.DockPet()).catch((err) => console.warn('停靠右侧失败', err));
-  }
-}, 400);
 
 console.log('PetVocab 桌宠前端已就绪');
