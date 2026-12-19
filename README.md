@@ -18,28 +18,48 @@
 - **SQLite**（modernc.org/sqlite，纯 Go 无 CGO）：本地词库与记忆卡
 - **原生 HTML/CSS/JS**：透明置顶窗口 + 桌宠动画（可后续换 Live2D）
 
-## 目录结构（分层清晰，原生调用隔离）
+## 目录结构
 
 ```
 pet-vocab/
 ├── main.go                 # Wails 入口：按 PETVOCAB_MODE 启动桌宠窗口或设置窗口
-├── app.go                  # 后端主结构，暴露给前端的 API
+├── app.go                  # App 结构、启动/关闭与跨进程变更监听
+├── config.go               # 调度配置读写、校验与热更新
+├── quiz.go                 # 抽题、判分、跳过与测验事件
+├── words.go                # 单词 / 词库管理 API
+├── review_plans.go         # 复习计划管理 API
+├── settings_window.go      # 设置子进程、右键菜单与退出
+├── pet_window.go           # 桌宠命中测试与宠物矩形桥接
 ├── wails.json / go.mod
 ├── internal/
 │   ├── sm2/sm2.go          # ★ SM-2 间隔重复记忆算法（科学记忆核心）
 │   ├── scoring/scoring.go  # ★ 判分：中文释义容错比对 + 质量分映射
 │   ├── scheduler/scheduler.go  # ★ 定时调度：间隔/活跃时段/每日上限
-│   ├── storage/storage.go  # SQLite 存储：词库 + 记忆卡 + 配置 + 统计
+│   ├── storage/
+│   │   ├── store.go        # SQLite 打开、建表、设置与关闭
+│   │   ├── words.go        # 单词释义与列表
+│   │   ├── cards.go        # 记忆卡与按复习计划抽卡
+│   │   ├── libraries.go    # 词库与单词编辑
+│   │   ├── plans.go        # 复习计划、词库绑定与进度
+│   │   └── defaults.go     # 默认词库种子数据
 │   ├── logging/            # 分级日志（dev/prod 默认级别、环境变量覆盖）
-│   └── platform/           # 点击穿透/命中测试、拖动、右侧停靠等原生调用
+│   └── platform/           # Windows 原生调用（其他平台为 clickthrough_other.go 空实现）
+│       ├── winapi_windows.go       # Win32 函数、窗口矩形/DPI/工作区
+│       ├── clickthrough_windows.go # 命中测试、穿透切换、拖动/点击轮询
+│       ├── dock_geometry_windows.go # 边缘吸附的几何计算
+│       ├── dock_windows.go         # 吸附状态与滑出/缩回动画
+│       ├── menu_windows.go         # 原生右键菜单
+│       ├── process_windows.go      # 等待父进程退出
+│       └── menu.go                 # 菜单命令 id
 ├── frontend/
-│   ├── index.html          # 桌宠窗口入口（静态加载 style.css + pet.js）
-│   ├── settings/index.html # 设置窗口入口（静态加载 settings.css + settings.js）
-│   └── src/
-│       ├── pet.js          # 桌宠窗口逻辑：测验卡、判分反馈、打开设置
-│       ├── style.css       # 桌宠窗口：透明背景 + 动画 + 测验卡
-│       ├── settings.js     # 设置窗口逻辑：标签页、配置、词库管理
-│       └── settings.css    # 设置窗口：标准桌面窗口样式
+│   ├── index.html          # 桌宠窗口入口
+│   ├── pet.css             # 桌宠窗口：透明背景 + 动画 + 测验卡
+│   ├── pet.js              # 桌宠窗口逻辑：测验卡、判分反馈、打开设置
+│   ├── settings/
+│   │   ├── index.html      # 设置窗口入口
+│   │   ├── settings.css    # 设置窗口样式
+│   │   └── settings.js     # 设置窗口逻辑：计划、词库、关于
+│   └── wailsjs/            # Wails 自动生成的前端绑定
 └── sample_words.csv        # 示例词库（可导入）
 ```
 

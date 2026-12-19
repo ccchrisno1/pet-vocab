@@ -4,19 +4,9 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>PetVocab</title>
-  <!--
-    桌宠窗口入口：静态同步加载样式与脚本。
-    设置页是另一个独立窗口，入口在 frontend/settings/index.html。
-    注意：这里不要改成异步/动态插入 CSS/JS，否则可能影响桌宠窗口的透明渲染。
-  -->
-  <link rel="stylesheet" href="src/style.css" />
+  <link rel="stylesheet" href="pet.css" />
 </head>
-<!--
-  body 上的 class="debug" 是调试边框总开关：
-  · 调试期（现在）：保留 debug → 显示各 div 的彩色定位框
-  · 上线前：删掉 debug，写成 <body> → 所有调试边框自动消失
--->
-<body class="debug">
+<body>
   <!-- 透明根容器 -->
   <div id="app">
     <!-- 桌宠本体：闲置时显示，到点跑出来 -->
@@ -56,6 +46,6 @@
     </div>
   </div>
 
-  <script src="src/pet.js"></script>
+  <script src="pet.js"></script>
 </body>
 </html>

@@ -12,12 +12,11 @@ import (
 
 // Config 调度配置，前端设置页可改，持久化由上层负责。
 type Config struct {
-	Enabled         bool `json:"enabled"`         // 总开关
-	IntervalMin     int  `json:"intervalMin"`     // 抽查间隔（分钟），1 表示每分钟检查一次
-	ActiveStart     int  `json:"activeStart"`     // 活跃时段起始小时，如 9
-	ActiveEnd       int  `json:"activeEnd"`       // 活跃时段结束小时，如 22（24 表示到当天结束）
-	DailyMax        int  `json:"dailyMax"`        // 每天最多抽查次数，0=不限
-	QuietFullscreen bool `json:"quietFullscreen"` // 全屏时静默（上层检测后调用）
+	Enabled     bool `json:"enabled"`     // 总开关
+	IntervalMin int  `json:"intervalMin"` // 抽查间隔（分钟）
+	ActiveStart int  `json:"activeStart"` // 活跃时段起始小时，如 9
+	ActiveEnd   int  `json:"activeEnd"`   // 活跃时段结束小时，如 22（24 表示到当天结束）
+	DailyMax    int  `json:"dailyMax"`    // 每天最多抽查次数，0=不限
 }
 
 // DefaultConfig 返回一套温和的默认配置：每45分钟、9点到22点、每天最多12次。
@@ -194,14 +193,4 @@ func inActiveHours(hour, start, end int) bool {
 		return hour >= start && hour < end
 	}
 	return hour >= start || hour < end
-}
-
-// NotifyFullscreen 上层检测到全屏时调用：静默期不计数、不打扰。
-// 这里简单处理为"回退本次计数"，让全屏期间不消耗每日额度。
-func (s *Scheduler) NotifyFullscreen(isFullscreen bool) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if isFullscreen && s.cfg.QuietFullscreen && s.todayCount > 0 {
-		s.todayCount--
-	}
 }

@@ -22,8 +22,6 @@ export function GetConfig():Promise<scheduler.Config>;
 
 export function GetReviewPlanDetail(arg1:number):Promise<storage.ReviewPlanDetail>;
 
-export function GetStats():Promise<storage.Stats>;
-
 export function GetWordDetail(arg1:string):Promise<string>;
 
 export function ImportWords(arg1:string):Promise<number>;

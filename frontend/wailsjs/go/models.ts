@@ -6,7 +6,6 @@ export namespace scheduler {
 	    activeStart: number;
 	    activeEnd: number;
 	    dailyMax: number;
-	    quietFullscreen: boolean;
 	
 	    static createFrom(source: any = {}) {
 	        return new Config(source);
@@ -19,7 +18,6 @@ export namespace scheduler {
 	        this.activeStart = source["activeStart"];
 	        this.activeEnd = source["activeEnd"];
 	        this.dailyMax = source["dailyMax"];
-	        this.quietFullscreen = source["quietFullscreen"];
 	    }
 	}
 
@@ -161,22 +159,6 @@ export namespace storage {
 		    }
 		    return a;
 		}
-	}
-	export class Stats {
-	    totalWords: number;
-	    dueWords: number;
-	    mastered: number;
-	
-	    static createFrom(source: any = {}) {
-	        return new Stats(source);
-	    }
-	
-	    constructor(source: any = {}) {
-	        if ('string' === typeof source) source = JSON.parse(source);
-	        this.totalWords = source["totalWords"];
-	        this.dueWords = source["dueWords"];
-	        this.mastered = source["mastered"];
-	    }
 	}
 	export class WordItem {
 	    word: string;

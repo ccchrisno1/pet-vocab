@@ -44,6 +44,10 @@ func TestWordLifecycle(t *testing.T) {
 		t.Fatalf("打开数据库失败: %v", err)
 	}
 	defer st.Close()
+	libID, err := st.CreateLibrary("测试词库", false, 0)
+	if err != nil {
+		t.Fatalf("创建词库失败: %v", err)
+	}
 
 	entry := WordEntry{
 		Word:     "resilient",
@@ -53,6 +57,9 @@ func TestWordLifecycle(t *testing.T) {
 	}
 	if err := st.UpsertWord(entry); err != nil {
 		t.Fatalf("添加单词失败: %v", err)
+	}
+	if err := st.AddWordToLibrary(libID, entry.Word); err != nil {
+		t.Fatalf("加入词库失败: %v", err)
 	}
 
 	// 新词应有记忆卡且立即到期
@@ -64,7 +71,7 @@ func TestWordLifecycle(t *testing.T) {
 		t.Fatalf("新词应立即到期，due=%v", card.DueAt)
 	}
 
-	items, err := st.ListWords()
+	items, err := st.ListWordsByLibrary(libID)
 	if err != nil {
 		t.Fatalf("列出单词失败: %v", err)
 	}
@@ -89,11 +96,11 @@ func TestWordLifecycle(t *testing.T) {
 		t.Fatalf("更新单词不应重置记忆卡: card=%+v err=%v", card2, err)
 	}
 
-	// 删除单词应同时删除记忆卡
-	if err := st.DeleteWord("resilient"); err != nil {
+	// 从词库删除后，单词不再属于任何词库，释义和记忆卡一并删除。
+	if err := st.DeleteWordFromLibrary(libID, "resilient"); err != nil {
 		t.Fatalf("删除单词失败: %v", err)
 	}
-	items, err = st.ListWords()
+	items, err = st.ListWordsByLibrary(libID)
 	if err != nil {
 		t.Fatalf("删除后列出单词失败: %v", err)
 	}

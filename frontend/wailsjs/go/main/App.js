@@ -38,10 +38,6 @@ export function GetReviewPlanDetail(arg1) {
   return window['go']['main']['App']['GetReviewPlanDetail'](arg1);
 }
 
-export function GetStats() {
-  return window['go']['main']['App']['GetStats']();
-}
-
 export function GetWordDetail(arg1) {
   return window['go']['main']['App']['GetWordDetail'](arg1);
 }

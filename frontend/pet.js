@@ -1,6 +1,6 @@
 // ===== PetVocab 桌宠窗口逻辑 =====
 // 只负责：桌宠/测验卡、判分交互、点击穿透、拖拽命中区域、打开独立设置窗口。
-// 设置页在另一个进程/窗口里，见 src/settings.js。
+// 设置页在另一个进程/窗口里，见 settings/settings.js。
 
 const { EventsOn } = window.runtime || {};
 const backend = window.go?.main?.App;
@@ -76,7 +76,7 @@ function matchedAnswer(result) {
   return result.matched ?? result.Matched ?? '';
 }
 
-// 测验卡收起后通知后端：如果桌宠处于自动停靠状态，就缩回屏幕右边缘。
+// 测验卡收起后通知后端：解除测验保持，必要时缩回所吸附的边缘。
 function notifyQuizDismissed() {
   if (backend && backend.QuizDismissed) {
     Promise.resolve(backend.QuizDismissed()).catch((err) => console.warn('收起桌宠失败', err));
@@ -164,7 +164,7 @@ async function submitAnswer() {
     showSpeech(praises[Math.floor(Math.random()*praises.length)]);
     quizCard.classList.add('hidden');
     syncInteraction(); // 卡片收起 → 恢复宠物热区模式
-    // 让夸奖动画展示一会儿，再缩回屏幕右边缘（若用户已手动拖动过则后端不会缩回）
+    // 让夸奖动画展示一会儿，再让桌宠按边缘吸附状态决定是否缩回。
     setTimeout(notifyQuizDismissed, 1900);
     setTimeout(() => setPetState('idle'), 1800);
   } else {

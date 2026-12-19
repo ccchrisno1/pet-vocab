@@ -20,7 +20,7 @@ func newTestApp(t *testing.T) (*App, *storage.Store) {
 	}
 	t.Cleanup(func() { _ = st.Close() })
 	a := &App{
-		store: &storeWrap{st},
+		store: st,
 		cfg:   scheduler.DefaultConfig(),
 	}
 	return a, st
@@ -191,7 +191,7 @@ func TestConfigValidationAndPersistence(t *testing.T) {
 
 func TestSettingsProcessSharesConfigWithPet(t *testing.T) {
 	pet, st := newTestApp(t)
-	settings := &App{store: &storeWrap{st}, settingsOnly: true, cfg: scheduler.DefaultConfig()}
+	settings := &App{store: st, settingsOnly: true, cfg: scheduler.DefaultConfig()}
 
 	cfg := scheduler.Config{Enabled: true, IntervalMin: 7, ActiveStart: 1, ActiveEnd: 23, DailyMax: 3}
 	if err := settings.SetConfig(cfg); err != nil {

@@ -43,10 +43,6 @@ type ReviewPlanDetail struct {
 	Progress PlanProgress `json:"progress"`
 }
 
-type rowScanner interface {
-	Scan(dest ...interface{}) error
-}
-
 func scanReviewPlan(sc rowScanner) (*ReviewPlan, error) {
 	var p ReviewPlan
 	var raw string
@@ -246,8 +242,8 @@ func (s *Store) UpdateReviewPlan(id int64, cfg scheduler.Config, libraryIDs []in
 	return tx.Commit()
 }
 
-// SetReviewPlanLibraries 只替换某个复习计划绑定的词库（用于升级时给旧计划补全绑定）。
-func (s *Store) SetReviewPlanLibraries(planID int64, libraryIDs []int64) error {
+// setReviewPlanLibraries 只替换某个复习计划绑定的词库（用于升级时给旧计划补全绑定）。
+func (s *Store) setReviewPlanLibraries(planID int64, libraryIDs []int64) error {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err
@@ -370,7 +366,7 @@ func (s *Store) EnsureDefaultReviewPlan(cfg scheduler.Config) error {
 	}
 	for _, p := range plans {
 		if len(p.LibraryIDs) == 0 {
-			if err := s.SetReviewPlanLibraries(p.ID, allIDs); err != nil {
+			if err := s.setReviewPlanLibraries(p.ID, allIDs); err != nil {
 				return err
 			}
 		}

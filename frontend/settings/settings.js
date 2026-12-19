@@ -314,14 +314,12 @@ async function savePlan() {
     showSettingsToast('请至少选择一个要复习的词库', 'error');
     return;
   }
-  const existing = editingPlanId ? plans.find((p) => p.id === editingPlanId) : null;
   const cfg = {
     enabled: cfgEnabled.checked,
     intervalMin: intVal(newPlanInterval, 30),
     activeStart: intVal(newPlanStart, 9),
     activeEnd: intVal(newPlanEnd, 22),
     dailyMax: intVal(newPlanMax, 20),
-    quietFullscreen: existing && existing.config ? !!existing.config.quietFullscreen : true,
   };
   try {
     if (editingPlanId) {
