@@ -16,62 +16,41 @@ html, body {
   position: relative;
 }
 
-/* ===== 桌宠本体 ===== */
+/* ===== 桌宠本体：Live2D 画布，加载失败时显示 emoji 兜底 ===== */
 .pet {
+  position: absolute;
+  left: 50%;
+  bottom: 8px;
+  width: 142px;
+  height: 266px;
+  transform: translateX(-50%);
+  cursor: grab;
+}
+.pet:active { cursor: grabbing; }
+
+.pet__body { width: 100%; height: 100%; background: transparent; }
+.pet__face { position: relative; display: block; width: 100%; height: 100%; line-height: 1; }
+#live2dCanvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  background: transparent;
+  pointer-events: none;
+}
+.pet__fallback {
   position: absolute;
   left: 50%;
   bottom: 24px;
   transform: translateX(-50%);
-  cursor: grab;
-  transition: bottom 0.4s cubic-bezier(.34,1.56,.64,1);
-}
-.pet:active { cursor: grabbing; }
-
-.pet__body {
-  width: 88px;
-  height: 88px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
   font-size: 64px;
-  background: transparent;
+  line-height: 1;
   animation: breathe 3s ease-in-out infinite;
 }
-.pet__face {
-  line-height: 1;
-}
-
+.pet--live2d .pet__fallback { display: none; }
 @keyframes breathe {
-  0%, 100% { transform: translateY(0) scale(1); }
-  50%      { transform: translateY(-4px) scale(1.03); }
+  0%, 100% { transform: translate(-50%, 0) scale(1); }
+  50%      { transform: translate(-50%, -4px) scale(1.03); }
 }
-
-/* 到点：宠物"跳出来"的兴奋态 */
-.pet--excited .pet__body {
-  animation: hop 0.5s ease-in-out 3;
-}
-@keyframes hop {
-  0%, 100% { transform: translateY(0); }
-  50%      { transform: translateY(-16px) scale(1.08); }
-}
-
-/* 答对：开心 */
-.pet--happy .pet__body { animation: happy 0.6s ease-in-out 2; }
-@keyframes happy {
-  0%,100% { transform: translateY(0) rotate(0); }
-  30%     { transform: translateY(-10px) rotate(-6deg); }
-  70%     { transform: translateY(-10px) rotate(6deg); }
-}
-
-/* 答错：歪头 */
-.pet--sad .pet__body { animation: tilt 0.7s ease-in-out 2; }
-@keyframes tilt {
-  0%,100% { transform: rotate(0); }
-  50%     { transform: rotate(-14deg) translateY(2px); }
-}
-
-/* 睡觉态 */
-.pet--sleep .pet__body { animation: breathe 5s ease-in-out infinite; filter: grayscale(0.3) brightness(0.9); }
 
 /* ===== 情感表情（竖大拇指等）===== */
 .emote {

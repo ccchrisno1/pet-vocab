@@ -18,11 +18,13 @@ const btnSkip     = document.getElementById('btnSkip');
 const detailPrompt= document.getElementById('detailPrompt');
 const detailBox   = document.getElementById('detailBox');
 const btnDetail   = document.getElementById('btnDetail');
+const live2dCanvas = document.getElementById('live2dCanvas');
 
 let currentWord = '';
 let lastResult  = null;
 let answerLocked = false; // 当前卡已判分或正在提交，防止重复提交
 let imeComposing = false; // 中文输入法正在选词
+let live2dModel = null;
 
 // ===== 点击穿透控制 =====
 // 闲置且没有测验卡时：开启「宠物热区可点可拖 + 透明区穿透」；
@@ -39,10 +41,67 @@ function syncInteraction() {
   return setThrough(!isQuizOpen());
 }
 
+// ===== Live2D 桌宠 =====
+const LIVE2D_MODEL_URL = '/live2d/Haru/Haru.model3.json';
+// 动作 / 表情名称来自模型的 .model3.json，Haru 的表情只有 F01~F08。
+const LIVE2D_EXPRESSIONS = {
+  idle: 'F01',
+  excited: 'F06',
+  happy: 'F05',
+  sad: 'F04',
+  sleep: 'F05',
+};
+
+function applyLive2DState(state) {
+  if (!live2dModel) return;
+  const expression = LIVE2D_EXPRESSIONS[state];
+  if (expression) live2dModel.expression(expression);
+  if (state === 'idle') live2dModel.motion('Idle');
+  else if (state === 'excited' || state === 'happy' || state === 'sleep') live2dModel.motion('TapBody');
+}
+
+async function initLive2D() {
+  const live2d = window.PIXI && window.PIXI.live2d;
+  if (!live2d || !live2d.Live2DModel || !live2dCanvas) return;
+  try {
+    const container = document.getElementById('petFace');
+    const width = container.clientWidth || 142;
+    const height = container.clientHeight || 266;
+    const app = new PIXI.Application({
+      view: live2dCanvas,
+      width,
+      height,
+      backgroundAlpha: 0,
+      antialias: true,
+      autoDensity: true,
+      resolution: window.devicePixelRatio || 1,
+    });
+    const model = await live2d.Live2DModel.from(LIVE2D_MODEL_URL, { autoInteract: false });
+    app.stage.addChild(model);
+
+    // 按画布尺寸等比缩放，底部居中；模型原始尺寸是 2400 × 4500。
+    const scale = Math.min(app.screen.width / model.width, app.screen.height / model.height);
+    model.scale.set(scale);
+    model.anchor.set(0.5, 1);
+    model.x = app.screen.width / 2;
+    model.y = app.screen.height;
+
+    live2dModel = model;
+    pet.classList.add('pet--live2d');
+
+    const currentState = ['excited', 'happy', 'sad', 'sleep']
+      .find((state) => pet.classList.contains('pet--' + state)) || 'idle';
+    applyLive2DState(currentState);
+  } catch (err) {
+    console.warn('Live2D 加载失败，继续使用 emoji 兜底', err);
+  }
+}
+
 // ===== 情感动画状态机 =====
 function setPetState(state) {
   pet.classList.remove('pet--idle','pet--excited','pet--happy','pet--sad','pet--sleep');
   pet.classList.add('pet--' + state);
+  applyLive2DState(state);
 }
 
 function showEmote(icon, duration = 1600) {
@@ -110,7 +169,9 @@ EventsOn && EventsOn('quiz:show', (payload) => {
   answerInput.classList.remove('shake');
   setTimeout(() => answerInput.focus(), 300);
   // 兴奋态几秒后回闲置
-  setTimeout(() => setPetState('idle'), 1600);
+  setTimeout(() => {
+    if (pet.classList.contains('pet--excited')) setPetState('idle');
+  }, 1600);
 });
 
 // 当前正在抽查的词被删除时，后端通知收起测验卡
@@ -166,7 +227,9 @@ async function submitAnswer() {
     syncInteraction(); // 卡片收起 → 恢复宠物热区模式
     // 让夸奖动画展示一会儿，再让桌宠按边缘吸附状态决定是否缩回。
     setTimeout(notifyQuizDismissed, 1900);
-    setTimeout(() => setPetState('idle'), 1800);
+    setTimeout(() => {
+      if (pet.classList.contains('pet--happy')) setPetState('idle');
+    }, 1800);
   } else {
     // ❌ 答错：歪头 + 给正确答案 + 问要不要看详情
     setPetState('sad');
@@ -228,7 +291,9 @@ function doPetTapped() {
   showEmote('❤️', 1000);
   showSpeech('喵~', 1200);
   setPetState('happy');
-  setTimeout(() => setPetState('idle'), 1200);
+  setTimeout(() => {
+    if (pet.classList.contains('pet--happy')) setPetState('idle');
+  }, 1200);
 }
 EventsOn && EventsOn('pet:tapped', doPetTapped);
 
@@ -271,5 +336,6 @@ setTimeout(reportPetRect, 1000);
 // 启动：先进入「宠物可点可拖 + 透明区穿透」态。
 // 默认停靠右边缘已由 Go 启动时完成；之后靠近任意屏幕边缘会自动吸附，鼠标悬停会完整展开。
 syncInteraction();
+initLive2D();
 
 console.log('PetVocab 桌宠前端已就绪');

@@ -84,10 +84,10 @@ func effectivePetRect(hwnd uintptr, winW int32) (Rect, float64) {
 	if !valid || pr.Right <= pr.Left || pr.Bottom <= pr.Top {
 		ratio := float64(winW) / 320.0
 		pr = Rect{
-			Left:   int32(116 * ratio),
-			Top:    int32(288 * ratio),
-			Right:  int32(204 * ratio),
-			Bottom: int32(376 * ratio),
+			Left:   int32(89 * ratio),
+			Top:    int32(206 * ratio),
+			Right:  int32(231 * ratio),
+			Bottom: int32(472 * ratio),
 		}
 	}
 	return pr, scale

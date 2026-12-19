@@ -59,6 +59,9 @@ pet-vocab/
 │   │   ├── index.html      # 设置窗口入口
 │   │   ├── settings.css    # 设置窗口样式
 │   │   └── settings.js     # 设置窗口逻辑：计划、词库、关于
+│   ├── live2d/Haru/        # Live2D 演示模型（官方 Haru 示例）
+│   ├── live2d/README.md    # 模型来源、许可与替换新模型的说明
+│   ├── vendor/live2d/      # PIXI.js + pixi-live2d-display + Cubism Core
 │   └── wailsjs/            # Wails 自动生成的前端绑定
 └── sample_words.csv        # 示例词库（可导入）
 ```
@@ -80,6 +83,7 @@ wails build
 ```
 
 > 前端是原生静态文件，打包时直接由 Go embed 进 exe；`wails dev` 下由 Wails 提供开发服务与调试能力。
+> 桌宠使用 Live2D 演示模型 Haru；替换模型的方法见 `frontend/live2d/README.md`。
 
 ## 使用
 

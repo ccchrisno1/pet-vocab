@@ -23,7 +23,7 @@ const (
 
 	// 桌宠窗口（透明、置顶、可点击穿透）只包围宠物和气泡。
 	idleWindowWidth  = 320
-	idleWindowHeight = 400
+	idleWindowHeight = 480
 
 	// 设置窗口是独立的普通桌面窗口（标准标题栏、可缩放、可最小化/关闭）。
 	settingsWindowTitle     = "PetVocab 设置"

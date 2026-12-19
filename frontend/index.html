@@ -12,7 +12,10 @@
     <!-- 桌宠本体：闲置时显示，到点跑出来 -->
     <div id="pet" class="pet pet--idle" title="点我互动">
       <div class="pet__body">
-        <span class="pet__face">🐱</span>
+        <div class="pet__face" id="petFace">
+          <canvas id="live2dCanvas" aria-label="Live2D 桌宠"></canvas>
+          <span id="petFallback" class="pet__fallback">🐱</span>
+        </div>
       </div>
       <!-- 情感反馈气泡：竖大拇指/歪头等 -->
       <div id="emote" class="emote hidden">👍</div>
@@ -46,6 +49,10 @@
     </div>
   </div>
 
+  <!-- Live2D 运行时（本地文件，随应用一起打包） -->
+  <script src="/vendor/live2d/pixi.min.js"></script>
+  <script src="/vendor/live2d/live2dcubismcore.min.js"></script>
+  <script src="/vendor/live2d/cubism4.min.js"></script>
   <script src="pet.js"></script>
 </body>
 </html>
