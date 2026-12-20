@@ -16,7 +16,6 @@ import (
 )
 
 const (
-	dbPath             = "pet-vocab.db"
 	schedulerConfigKey = "scheduler_config"
 	manualTriggerKey   = "manual_trigger_request"
 	skipPostpone       = 10 * time.Minute // 点"稍后"后推迟多久再考
@@ -60,9 +59,13 @@ func NewApp() *App {
 func (a *App) startup(ctx context.Context) {
 	a.ctx = ctx
 
-	st, err := storage.Open(dbPath)
+	dbFile, err := appDatabasePath()
 	if err != nil {
-		logging.Fatalf("打开数据库失败: %v", err)
+		logging.Fatalf("准备数据库路径失败: %v", err)
+	}
+	st, err := storage.Open(dbFile)
+	if err != nil {
+		logging.Fatalf("打开数据库 %s 失败: %v", dbFile, err)
 	}
 	a.store = st
 
@@ -78,7 +81,7 @@ func (a *App) startup(ctx context.Context) {
 	}
 
 	if a.settingsOnly {
-		logging.Infof("PetVocab 设置窗口后端已启动，pid=%d，数据库=%s", os.Getpid(), dbPath)
+		logging.Infof("PetVocab 设置窗口后端已启动，pid=%d，数据库=%s", os.Getpid(), dbFile)
 		if a.parentPID > 0 {
 			go func() {
 				// 主程序退出（或被 wails dev 重启）后，设置窗口也随之关闭，避免留下孤儿窗口。
@@ -97,7 +100,7 @@ func (a *App) startup(ctx context.Context) {
 	}
 
 	logging.Infof("PetVocab 后端已启动，数据库=%s，配置: enabled=%v interval=%d分钟 活跃=%d-%d 每日上限=%d",
-		dbPath, a.cfg.Enabled, a.cfg.IntervalMin, a.cfg.ActiveStart, a.cfg.ActiveEnd, a.cfg.DailyMax)
+		dbFile, a.cfg.Enabled, a.cfg.IntervalMin, a.cfg.ActiveStart, a.cfg.ActiveEnd, a.cfg.DailyMax)
 
 	// 桌宠只驻留在系统托盘，不出现在任务栏；设置窗口进程保持正常的任务栏按钮。
 	if hwnd := platform.MainWindowHandle(); hwnd != 0 {

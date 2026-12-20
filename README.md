@@ -121,6 +121,18 @@ wails build
 > 调度间隔只决定"多久检查一次是否有到期单词"；单词本身什么时候到期由 SM-2 决定
 > （新词立即可考，答对后第一次间隔为 1 天）。调度配置会持久化到 SQLite。
 
+## 数据存放位置
+
+- 数据库：`%APPDATA%\PetVocab\pet-vocab.db`
+- 设置窗口的 WebView2 数据：`%APPDATA%\PetVocab\settings-webview`
+- 日志：`%TEMP%\petvocab.log`、`%TEMP%\petvocab-settings.log`
+
+数据库放在当前用户可写的应用数据目录，不依赖安装目录（如 `Program Files`）的写权限，
+因此安装后不需要管理员权限即可正常启动和保存复习进度。
+
+旧版本放在程序目录或当前工作目录的 `pet-vocab.db` 会在首次启动时自动复制到
+`%APPDATA%\PetVocab\pet-vocab.db`（新位置已有数据库时不会覆盖）。
+
 ## 日志级别
 
 日志级别从低到高为 `trace < debug < info < warn < error`，低于当前级别的日志不会输出。

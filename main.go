@@ -100,9 +100,13 @@ func runPetWindow(assets fs.FS, app *App) {
 func runSettingsWindow(assets fs.FS, app *App) {
 	// 设置窗口使用独立的 WebView2 数据目录，避免和桌宠进程共用同一份浏览器配置。
 	webviewDataDir := ""
-	if base, err := os.UserConfigDir(); err == nil {
-		webviewDataDir = filepath.Join(base, "PetVocab", "settings-webview")
-		_ = os.MkdirAll(webviewDataDir, 0o755)
+	if dir, err := appDataDir(); err == nil {
+		webviewDataDir = filepath.Join(dir, "settings-webview")
+		if err := os.MkdirAll(webviewDataDir, 0o755); err != nil {
+			logging.Warnf("创建设置窗口数据目录失败: %v", err)
+		}
+	} else {
+		logging.Warnf("获取应用数据目录失败: %v", err)
 	}
 
 	err := wails.Run(&options.App{
