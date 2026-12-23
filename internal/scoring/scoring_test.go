@@ -53,8 +53,8 @@ func TestGradeWrongAnswers(t *testing.T) {
 			if got.Correct {
 				t.Fatalf("Correct = true, want false (result=%+v)", got)
 			}
-			if got.Quality != sm2QualityWrong {
-				t.Fatalf("Quality = %d, want %d", got.Quality, sm2QualityWrong)
+			if got.Quality != qualityWrong {
+				t.Fatalf("Quality = %d, want %d", got.Quality, qualityWrong)
 			}
 		})
 	}

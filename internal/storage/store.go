@@ -1,11 +1,14 @@
-// Package storage 负责把单词记忆卡、词库和复习计划持久化到 SQLite。
+// Package storage 负责把单词、记忆卡与词库持久化到 SQLite。
 // 使用纯 Go 的 modernc.org/sqlite 驱动，无需 CGO。
 package storage
 
 import (
 	"database/sql"
+	"time"
 
 	_ "modernc.org/sqlite"
+
+	"pet-vocab/internal/ebbinghaus"
 )
 
 // Store 封装数据库操作。
@@ -16,6 +19,15 @@ type Store struct {
 type rowScanner interface {
 	Scan(dest ...interface{}) error
 }
+
+const createCardsTableSQL = `CREATE TABLE IF NOT EXISTS cards (
+	word        TEXT PRIMARY KEY,
+	mastery     INTEGER NOT NULL DEFAULT 0,
+	stage       INTEGER NOT NULL DEFAULT 0,
+	due_at      INTEGER NOT NULL,
+	last_review INTEGER NOT NULL DEFAULT 0,
+	lapses      INTEGER NOT NULL DEFAULT 0
+)`
 
 func Open(path string) (*Store, error) {
 	db, err := sql.Open("sqlite", path)
@@ -38,16 +50,7 @@ func Open(path string) (*Store, error) {
 
 func (s *Store) migrate() error {
 	stmts := []string{
-		`CREATE TABLE IF NOT EXISTS cards (
-			word        TEXT PRIMARY KEY,
-			easiness    REAL NOT NULL,
-			interval    REAL NOT NULL,
-			repetitions INTEGER NOT NULL,
-			due_at      INTEGER NOT NULL,
-			last_review INTEGER NOT NULL,
-			lapses      INTEGER NOT NULL,
-			streak      INTEGER NOT NULL
-		)`,
+		createCardsTableSQL,
 		`CREATE TABLE IF NOT EXISTS dictionary (
 			word     TEXT PRIMARY KEY,
 			accepted TEXT NOT NULL,
@@ -69,29 +72,163 @@ func (s *Store) migrate() error {
 			word       TEXT NOT NULL,
 			PRIMARY KEY (library_id, word)
 		)`,
-		`CREATE TABLE IF NOT EXISTS review_plans (
-			id         INTEGER PRIMARY KEY AUTOINCREMENT,
-			name       TEXT NOT NULL UNIQUE,
-			config     TEXT NOT NULL,
-			is_default INTEGER NOT NULL DEFAULT 0,
-			is_active  INTEGER NOT NULL DEFAULT 0,
-			sort_order INTEGER NOT NULL DEFAULT 0
-		)`,
-		`CREATE TABLE IF NOT EXISTS plan_libraries (
-			plan_id    INTEGER NOT NULL,
-			library_id INTEGER NOT NULL,
-			PRIMARY KEY (plan_id, library_id)
-		)`,
 		`CREATE INDEX IF NOT EXISTS idx_library_words_word ON library_words(word)`,
 		`CREATE INDEX IF NOT EXISTS idx_cards_due ON cards(due_at)`,
-		`CREATE INDEX IF NOT EXISTS idx_plan_libraries_library ON plan_libraries(library_id)`,
+		// 复习计划现在由软件自动管理，清理旧版本的自定义计划表。
+		`DROP TABLE IF EXISTS plan_libraries`,
+		`DROP TABLE IF EXISTS review_plans`,
 	}
 	for _, q := range stmts {
 		if _, err := s.db.Exec(q); err != nil {
 			return err
 		}
 	}
-	return nil
+	if err := s.migrateLegacyCards(); err != nil {
+		return err
+	}
+	return s.removeDefaultLibraries()
+}
+
+// tableHasColumn 检查表里是否已经有某个字段。
+func (s *Store) tableHasColumn(table, column string) (bool, error) {
+	rows, err := s.db.Query(`PRAGMA table_info(` + table + `)`)
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var cid int
+		var name, kind string
+		var notNull, pk int
+		var dflt sql.NullString
+		if err := rows.Scan(&cid, &name, &kind, &notNull, &dflt, &pk); err != nil {
+			return false, err
+		}
+		if name == column {
+			return true, nil
+		}
+	}
+	return false, rows.Err()
+}
+
+// migrateLegacyCards 把旧版 SM-2 cards 表转换为“掌握程度 + 艾宾浩斯阶段”的新结构。
+func (s *Store) migrateLegacyCards() error {
+	hasMastery, err := s.tableHasColumn("cards", "mastery")
+	if err != nil {
+		return err
+	}
+	if hasMastery {
+		return nil
+	}
+
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	rows, err := tx.Query(`SELECT word, COALESCE(last_review, 0), COALESCE(repetitions, 0), COALESCE(lapses, 0) FROM cards`)
+	if err != nil {
+		return err
+	}
+	type legacyCard struct {
+		word        string
+		lastReview  int64
+		repetitions int
+		lapses      int
+	}
+	var oldCards []legacyCard
+	for rows.Next() {
+		var c legacyCard
+		if err := rows.Scan(&c.word, &c.lastReview, &c.repetitions, &c.lapses); err != nil {
+			rows.Close()
+			return err
+		}
+		oldCards = append(oldCards, c)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	rows.Close()
+
+	if _, err := tx.Exec(`DROP INDEX IF EXISTS idx_cards_due`); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`CREATE TABLE cards_new (
+		word        TEXT PRIMARY KEY,
+		mastery     INTEGER NOT NULL DEFAULT 0,
+		stage       INTEGER NOT NULL DEFAULT 0,
+		due_at      INTEGER NOT NULL,
+		last_review INTEGER NOT NULL DEFAULT 0,
+		lapses      INTEGER NOT NULL DEFAULT 0
+	)`); err != nil {
+		return err
+	}
+	now := time.Now()
+	maxStage := ebbinghaus.IntervalCount() - 1
+	for _, old := range oldCards {
+		stage := old.repetitions
+		if stage < 0 {
+			stage = 0
+		}
+		if stage > maxStage {
+			stage = maxStage
+		}
+		mastery := ebbinghaus.MasteryForStage(stage)
+		var due int64
+		if old.lastReview > 0 {
+			due = time.Unix(old.lastReview, 0).Add(ebbinghaus.IntervalAt(stage)).Unix()
+		} else {
+			due = now.Add(ebbinghaus.IntervalAt(0)).Unix()
+		}
+		if _, err := tx.Exec(
+			`INSERT INTO cards_new(word, mastery, stage, due_at, last_review, lapses) VALUES(?,?,?,?,?,?)`,
+			old.word, mastery, stage, due, old.lastReview, old.lapses); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.Exec(`DROP TABLE cards`); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`ALTER TABLE cards_new RENAME TO cards`); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`CREATE INDEX IF NOT EXISTS idx_cards_due ON cards(due_at)`); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// removeDefaultLibraries 删除旧版本自动创建的两个默认词库。
+// 同时清理只属于这些词库、不再属于任何词库的单词与记忆卡。
+func (s *Store) removeDefaultLibraries() error {
+	var count int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM libraries WHERE is_default=1`).Scan(&count); err != nil {
+		return err
+	}
+	if count == 0 {
+		return nil
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	if _, err := tx.Exec(`DELETE FROM library_words WHERE library_id IN (SELECT id FROM libraries WHERE is_default=1)`); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DELETE FROM libraries WHERE is_default=1`); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DELETE FROM dictionary WHERE NOT EXISTS (SELECT 1 FROM library_words lw WHERE lw.word = dictionary.word)`); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DELETE FROM cards WHERE NOT EXISTS (SELECT 1 FROM library_words lw WHERE lw.word = cards.word)`); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // GetSetting 读取一项持久化设置，不存在时返回空字符串。

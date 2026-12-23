@@ -3,6 +3,7 @@ package storage
 import (
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestSettingsPersistAcrossReopen(t *testing.T) {
@@ -62,13 +63,17 @@ func TestWordLifecycle(t *testing.T) {
 		t.Fatalf("加入词库失败: %v", err)
 	}
 
-	// 新词应有记忆卡且立即到期
+	// 新词应有记忆卡：首次复习安排在 20 分钟后，掌握程度从 0 开始。
 	card, err := st.GetCard("resilient")
 	if err != nil || card == nil {
 		t.Fatalf("新词应有记忆卡, card=%v err=%v", card, err)
 	}
-	if !card.IsDue() {
-		t.Fatalf("新词应立即到期，due=%v", card.DueAt)
+	wait := time.Until(card.DueAt)
+	if wait < 19*time.Minute || wait > 21*time.Minute {
+		t.Fatalf("新词应在大约 20 分钟后首次复习，due=%v", card.DueAt)
+	}
+	if card.Mastery != 0 || card.Stage != 0 {
+		t.Fatalf("新词掌握程度和阶段应为 0: %+v", card)
 	}
 
 	items, err := st.ListWordsByLibrary(libID)
@@ -83,7 +88,8 @@ func TestWordLifecycle(t *testing.T) {
 	}
 
 	// 更新已有的词不应重置记忆卡
-	card.Repetitions = 3
+	card.Mastery = 60
+	card.Stage = 3
 	if err := st.SaveCard(card); err != nil {
 		t.Fatalf("保存记忆卡失败: %v", err)
 	}
@@ -92,7 +98,7 @@ func TestWordLifecycle(t *testing.T) {
 		t.Fatalf("更新单词失败: %v", err)
 	}
 	card2, err := st.GetCard("resilient")
-	if err != nil || card2 == nil || card2.Repetitions != 3 {
+	if err != nil || card2 == nil || card2.Mastery != 60 || card2.Stage != 3 {
 		t.Fatalf("更新单词不应重置记忆卡: card=%+v err=%v", card2, err)
 	}
 

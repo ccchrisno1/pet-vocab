@@ -1,24 +1,69 @@
-export namespace scheduler {
+export namespace ebbinghaus {
 	
-	export class Config {
-	    enabled: boolean;
-	    intervalMin: number;
-	    activeStart: number;
-	    activeEnd: number;
-	    dailyMax: number;
+	export class StageInfo {
+	    number: number;
+	    interval: string;
 	
 	    static createFrom(source: any = {}) {
-	        return new Config(source);
+	        return new StageInfo(source);
 	    }
 	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
-	        this.enabled = source["enabled"];
-	        this.intervalMin = source["intervalMin"];
-	        this.activeStart = source["activeStart"];
-	        this.activeEnd = source["activeEnd"];
-	        this.dailyMax = source["dailyMax"];
+	        this.number = source["number"];
+	        this.interval = source["interval"];
 	    }
+	}
+
+}
+
+export namespace main {
+	
+	export class ReviewOverview {
+	    stages: ebbinghaus.StageInfo[];
+	    totalWords: number;
+	    masteredWords: number;
+	    nextReviewAt: number;
+	    dueWords: number;
+	    averageMastery: number;
+	    groupWindowMinutes: number;
+	    groupLimit: number;
+	    petName: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new ReviewOverview(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.stages = this.convertValues(source["stages"], ebbinghaus.StageInfo);
+	        this.totalWords = source["totalWords"];
+	        this.masteredWords = source["masteredWords"];
+	        this.nextReviewAt = source["nextReviewAt"];
+	        this.dueWords = source["dueWords"];
+	        this.averageMastery = source["averageMastery"];
+	        this.groupWindowMinutes = source["groupWindowMinutes"];
+	        this.groupLimit = source["groupLimit"];
+	        this.petName = source["petName"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
 	}
 
 }
@@ -50,123 +95,14 @@ export namespace scoring {
 
 export namespace storage {
 	
-	export class Library {
-	    id: number;
-	    name: string;
-	    isDefault: boolean;
-	    wordCount: number;
-	
-	    static createFrom(source: any = {}) {
-	        return new Library(source);
-	    }
-	
-	    constructor(source: any = {}) {
-	        if ('string' === typeof source) source = JSON.parse(source);
-	        this.id = source["id"];
-	        this.name = source["name"];
-	        this.isDefault = source["isDefault"];
-	        this.wordCount = source["wordCount"];
-	    }
-	}
-	export class PlanProgress {
-	    planId: number;
-	    totalWords: number;
-	    dueWords: number;
-	    reviewedWords: number;
-	    masteredWords: number;
-	
-	    static createFrom(source: any = {}) {
-	        return new PlanProgress(source);
-	    }
-	
-	    constructor(source: any = {}) {
-	        if ('string' === typeof source) source = JSON.parse(source);
-	        this.planId = source["planId"];
-	        this.totalWords = source["totalWords"];
-	        this.dueWords = source["dueWords"];
-	        this.reviewedWords = source["reviewedWords"];
-	        this.masteredWords = source["masteredWords"];
-	    }
-	}
-	export class ReviewPlan {
-	    id: number;
-	    name: string;
-	    config: scheduler.Config;
-	    isDefault: boolean;
-	    isActive: boolean;
-	    libraryIds: number[];
-	
-	    static createFrom(source: any = {}) {
-	        return new ReviewPlan(source);
-	    }
-	
-	    constructor(source: any = {}) {
-	        if ('string' === typeof source) source = JSON.parse(source);
-	        this.id = source["id"];
-	        this.name = source["name"];
-	        this.config = this.convertValues(source["config"], scheduler.Config);
-	        this.isDefault = source["isDefault"];
-	        this.isActive = source["isActive"];
-	        this.libraryIds = source["libraryIds"];
-	    }
-	
-		convertValues(a: any, classs: any, asMap: boolean = false): any {
-		    if (!a) {
-		        return a;
-		    }
-		    if (a.slice && a.map) {
-		        return (a as any[]).map(elem => this.convertValues(elem, classs));
-		    } else if ("object" === typeof a) {
-		        if (asMap) {
-		            for (const key of Object.keys(a)) {
-		                a[key] = new classs(a[key]);
-		            }
-		            return a;
-		        }
-		        return new classs(a);
-		    }
-		    return a;
-		}
-	}
-	export class ReviewPlanDetail {
-	    plan: ReviewPlan;
-	    progress: PlanProgress;
-	
-	    static createFrom(source: any = {}) {
-	        return new ReviewPlanDetail(source);
-	    }
-	
-	    constructor(source: any = {}) {
-	        if ('string' === typeof source) source = JSON.parse(source);
-	        this.plan = this.convertValues(source["plan"], ReviewPlan);
-	        this.progress = this.convertValues(source["progress"], PlanProgress);
-	    }
-	
-		convertValues(a: any, classs: any, asMap: boolean = false): any {
-		    if (!a) {
-		        return a;
-		    }
-		    if (a.slice && a.map) {
-		        return (a as any[]).map(elem => this.convertValues(elem, classs));
-		    } else if ("object" === typeof a) {
-		        if (asMap) {
-		            for (const key of Object.keys(a)) {
-		                a[key] = new classs(a[key]);
-		            }
-		            return a;
-		        }
-		        return new classs(a);
-		    }
-		    return a;
-		}
-	}
 	export class WordItem {
 	    word: string;
 	    accepted: string[];
 	    pos: string;
 	    detail: string;
 	    dueAt: number;
-	    repetitions: number;
+	    mastery: number;
+	    stage: number;
 	
 	    static createFrom(source: any = {}) {
 	        return new WordItem(source);
@@ -179,8 +115,47 @@ export namespace storage {
 	        this.pos = source["pos"];
 	        this.detail = source["detail"];
 	        this.dueAt = source["dueAt"];
-	        this.repetitions = source["repetitions"];
+	        this.mastery = source["mastery"];
+	        this.stage = source["stage"];
 	    }
+	}
+	export class WordPage {
+	    items: WordItem[];
+	    total: number;
+	    page: number;
+	    pageSize: number;
+	    totalPages: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new WordPage(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.items = this.convertValues(source["items"], WordItem);
+	        this.total = source["total"];
+	        this.page = source["page"];
+	        this.pageSize = source["pageSize"];
+	        this.totalPages = source["totalPages"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
 	}
 
 }

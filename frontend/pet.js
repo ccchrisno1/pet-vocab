@@ -12,6 +12,7 @@ const speech      = document.getElementById('speech');
 const quizCard    = document.getElementById('quizCard');
 const quizWord    = document.getElementById('quizWord');
 const quizPos     = document.getElementById('quizPos');
+const quizProgress= document.getElementById('quizProgress');
 const answerInput = document.getElementById('answerInput');
 const btnSubmit   = document.getElementById('btnSubmit');
 const btnSkip     = document.getElementById('btnSkip');
@@ -21,6 +22,8 @@ const btnDetail   = document.getElementById('btnDetail');
 const live2dCanvas = document.getElementById('live2dCanvas');
 
 let currentWord = '';
+let groupIndex  = 1;
+let groupTotal  = 1;
 let lastResult  = null;
 let answerLocked = false; // 当前卡已判分或正在提交，防止重复提交
 let imeComposing = false; // 中文输入法正在选词
@@ -145,16 +148,20 @@ function notifyQuizDismissed() {
 // ===== 到点抽查：后端推送 quiz:show =====
 EventsOn && EventsOn('quiz:show', (payload) => {
   currentWord = payload.word;
+  groupIndex = Number(payload.index) || 1;
+  groupTotal = Number(payload.total) || 1;
   lastResult = null;
   answerLocked = false;
   imeComposing = false;
 
   // 宠物兴奋跳出来
   setPetState('excited');
-  showSpeech('考你一个词~');
+  showSpeech(groupTotal > 1 ? `一组 ${groupTotal} 个单词，第 ${groupIndex} 个~` : '考你一个词~');
   // 填卡并展示
   quizWord.textContent = payload.word;
   quizPos.textContent  = payload.pos || '';
+  quizProgress.textContent = groupTotal > 1 ? `第 ${groupIndex} / ${groupTotal} 个` : '';
+  quizProgress.classList.toggle('hidden', groupTotal <= 1);
   quizCard.classList.remove('hidden');
   // 弹卡期间必须可交互 → 关闭穿透
   syncInteraction();
@@ -225,8 +232,16 @@ async function submitAnswer() {
     showSpeech(praises[Math.floor(Math.random()*praises.length)]);
     quizCard.classList.add('hidden');
     syncInteraction(); // 卡片收起 → 恢复宠物热区模式
-    // 让夸奖动画展示一会儿，再让桌宠按边缘吸附状态决定是否缩回。
-    setTimeout(notifyQuizDismissed, 1900);
+    // 一组复习：播完短暂的夸奖反馈后继续组内下一个单词；最后一个答完再收起。
+    setTimeout(async () => {
+      try {
+        const hasNext = await backend.NextQuizWord();
+        if (!hasNext) setTimeout(notifyQuizDismissed, 250);
+      } catch (err) {
+        console.warn('切换到下一个单词失败', err);
+        setTimeout(notifyQuizDismissed, 250);
+      }
+    }, 1000);
     setTimeout(() => {
       if (pet.classList.contains('pet--happy')) setPetState('idle');
     }, 1800);
@@ -256,23 +271,49 @@ answerInput.addEventListener('keydown', (e) => {
 });
 
 btnSkip.addEventListener('click', async () => {
+  if (!backend) return;
   const resolved = answerLocked; // 已判分（答错后按钮显示"知道了"），不是真正跳过
-  if (backend && !resolved) {
-    try { await backend.SkipCurrent(); } catch (err) { console.warn('跳过失败', err); }
+  btnSkip.disabled = true;
+
+  if (!resolved) {
+    let hasNext = false;
+    try {
+      hasNext = await backend.SkipCurrent();
+    } catch (err) {
+      console.warn('跳过失败', err);
+    }
+    if (hasNext) return; // 后端已推送组内下一个单词，quiz:show 会重置卡片
+
+    quizCard.classList.add('hidden');
+    answerLocked = false;
+    answerInput.disabled = false;
+    btnSubmit.disabled = false;
+    btnSkip.disabled = false;
+    btnSkip.textContent = '稍后';
+    quizProgress.classList.add('hidden');
+    syncInteraction(); // 卡片收起 → 恢复宠物热区模式
+    setPetState('idle');
+    showSpeech('那下次再考你~', 1500);
+    setTimeout(notifyQuizDismissed, 1600);
+    return;
   }
+
+  // 已看到答错的正确答案：收起当前卡，继续组内下一个单词。
   quizCard.classList.add('hidden');
   answerLocked = false;
   answerInput.disabled = false;
   btnSubmit.disabled = false;
   btnSkip.disabled = false;
   btnSkip.textContent = '稍后';
-  syncInteraction(); // 卡片收起 → 恢复宠物热区模式
+  quizProgress.classList.add('hidden');
+  syncInteraction();
   setPetState('idle');
-  if (resolved) {
+  try {
+    const hasNext = await backend.NextQuizWord();
+    if (!hasNext) setTimeout(notifyQuizDismissed, 250);
+  } catch (err) {
+    console.warn('切换到下一个单词失败', err);
     setTimeout(notifyQuizDismissed, 250);
-  } else {
-    showSpeech('那下次再考你~', 1500);
-    setTimeout(notifyQuizDismissed, 1600);
   }
 });
 

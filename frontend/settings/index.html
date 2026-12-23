@@ -23,109 +23,103 @@
       </nav>
 
       <div class="settings__body" id="settingsBody">
-        <!-- 复习计划 -->
+        <!-- 复习计划（内置，不可编辑） -->
         <section class="tab-panel" data-panel="plan" role="tabpanel">
-          <div id="planListView">
-            <div class="admin-toolbar">
-              <input id="planSearch" class="search-input" type="search" placeholder="搜索复习计划" autocomplete="off" />
-              <div class="toolbar__actions">
-                <button id="btnTriggerNow" class="btn btn--soft btn--sm">立即抽查</button>
-                <button id="btnNewPlan" class="btn btn--primary btn--sm">＋ 新建计划</button>
-              </div>
-            </div>
-            <div class="table-wrap">
-              <table class="data-table">
-                <colgroup>
-                  <col style="width: 24%" />
-                  <col style="width: 37%" />
-                  <col style="width: 12%" />
-                  <col style="width: 27%" />
-                </colgroup>
-                <thead>
-                  <tr>
-                    <th>计划名称</th>
-                    <th>复习安排</th>
-                    <th>状态</th>
-                    <th class="col-actions">操作</th>
-                  </tr>
-                </thead>
-                <tbody id="planTableBody"></tbody>
-              </table>
-            </div>
-          </div>
-
-          <div id="planDetailView" class="hidden">
-            <button id="btnPlanBack" type="button" class="btn btn--ghost btn--sm detail-back">← 返回复习计划</button>
-            <div class="detail-head">
-              <div class="detail-head__title">
-                <h3 id="planDetailName"></h3>
-                <div id="planDetailBadges" class="detail-badges"></div>
-              </div>
-              <div class="detail-head__actions">
-                <button id="btnPlanDetailUse" type="button" class="btn btn--soft btn--sm">使用此计划</button>
-                <button id="btnPlanDetailEdit" type="button" class="btn btn--primary btn--sm">编辑计划</button>
+          <div class="plan-overview">
+            <div class="plan-overview__head">
+              <div>
+                <h3>艾宾浩斯复习计划</h3>
+                <p class="plan-overview__hint">软件自动按遗忘曲线为每个单词安排复习，无需填写任何计划。</p>
               </div>
             </div>
 
-            <div class="detail-card">
-              <div class="detail-section__title">复习安排</div>
-              <div id="planDetailFacts" class="detail-facts"></div>
-            </div>
-
-            <div class="detail-card">
-              <div class="detail-section__title">复习词库</div>
-              <div id="planDetailLibraries" class="detail-chips"></div>
-            </div>
-
-            <div class="detail-card">
-              <div class="detail-section__title">复习进度</div>
-              <div class="progress-head">
-                <span id="planProgressLabel"></span>
-                <strong id="planProgressPercent">0%</strong>
+            <div class="overview-summary">
+              <div class="overview-stat overview-stat--primary">
+                <span>单词总数</span>
+                <b id="overviewTotal">0</b>
               </div>
-              <div class="progress-bar"><div id="planProgressFill" class="progress-bar__fill"></div></div>
-              <div class="progress-stats">
-                <div class="progress-stat"><b id="planStatMastered">0</b><span>已掌握</span></div>
-                <div class="progress-stat"><b id="planStatLearning">0</b><span>学习中</span></div>
-                <div class="progress-stat"><b id="planStatNew">0</b><span>未开始</span></div>
-                <div class="progress-stat"><b id="planStatDue">0</b><span>待复习</span></div>
-                <div class="progress-stat"><b id="planStatTotal">0</b><span>总词数</span></div>
+              <div class="overview-stat overview-stat--mastered">
+                <span>已掌握单词数</span>
+                <b id="overviewMastered">0</b>
               </div>
             </div>
+
+            <div class="overview-details">
+              <div class="overview-detail">
+                <span class="overview-detail__label">下次复习时间</span>
+                <b id="nextReviewAt">暂无</b>
+              </div>
+              <div class="overview-detail">
+                <span class="overview-detail__label">待复习单词数</span>
+                <b id="overviewDue">0</b>
+              </div>
+              <div class="overview-detail overview-detail--pet">
+                <span class="overview-detail__label">带你复习的桌宠</span>
+                <div class="overview-pet">
+                  <span class="overview-pet__avatar">🐱</span>
+                  <b id="reviewPetName">Haru</b>
+                </div>
+              </div>
+            </div>
+
+            <p id="groupNote" class="plan-overview__note"></p>
           </div>
         </section>
 
-        <!-- 单词库 -->
+        <!-- 单词 -->
         <section class="tab-panel hidden" data-panel="words" role="tabpanel">
           <div class="admin-toolbar">
             <input id="wordSearch" class="search-input" type="search" placeholder="搜索单词 / 释义" autocomplete="off" />
             <div class="toolbar__filters">
-              <select id="librarySelect" class="select-input" aria-label="选择词库"></select>
-              <button id="btnDeleteLibrary" class="btn btn--danger btn--sm hidden">删除词库</button>
+              <select id="masteryFilter" class="select-input" aria-label="按掌握程度筛选">
+                <option value="all">全部掌握程度</option>
+                <option value="zero">未开始（0%）</option>
+                <option value="low">初步掌握（1–39%）</option>
+                <option value="mid">学习中（40–79%）</option>
+                <option value="high">熟悉（80–99%）</option>
+                <option value="full">已掌握（100%）</option>
+              </select>
+              <button id="btnRelearnSelected" class="btn btn--soft btn--sm" type="button" disabled>重新学习所选</button>
             </div>
             <div class="toolbar__actions">
-              <button id="btnNewLibrary" class="btn btn--soft btn--sm">＋ 新建词库</button>
               <button id="btnAddWordOpen" class="btn btn--primary btn--sm">＋ 添加单词</button>
             </div>
           </div>
           <div class="table-wrap">
             <table class="data-table data-table--words">
               <colgroup>
-                <col style="width: 22%" />
-                <col style="width: 40%" />
+                <col style="width: 34px" />
+                <col style="width: 17%" />
+                <col style="width: 20%" />
                 <col style="width: 16%" />
-                <col style="width: 22%" />
+                <col style="width: 14%" />
+                <col style="width: 28%" />
               </colgroup>
               <thead>
                 <tr>
+                  <th class="col-check"><input type="checkbox" id="selectAllWords" aria-label="全选当前页" /></th>
                   <th>单词</th>
                   <th>释义</th>
+                  <th>掌握程度</th>
                   <th>下次复习</th>
                   <th class="col-actions">操作</th>
                 </tr>
               </thead>
               <tbody id="wordTableBody"></tbody>
             </table>
+          </div>
+          <div class="word-pagination">
+            <span id="wordPageSummary" class="pagination__summary">共 0 个单词</span>
+            <div class="pagination__controls">
+              <select id="pageSizeSelect" class="select-input select-input--compact" aria-label="每页显示数量">
+                <option value="50" selected>50 条/页</option>
+                <option value="100">100 条/页</option>
+                <option value="500">500 条/页</option>
+              </select>
+              <button id="btnPrevPage" class="btn btn--soft btn--sm" type="button">上一页</button>
+              <span id="wordPageNumber" class="pagination__page">第 1 / 1 页</span>
+              <button id="btnNextPage" class="btn btn--soft btn--sm" type="button">下一页</button>
+            </div>
           </div>
         </section>
 
@@ -168,78 +162,23 @@
               <p class="curve-card__caption">示意图：遗忘先快后慢。经典实验中，20 分钟、1 小时、1 天、6 天后的保持率近似为 58%、44%、33%、25%，实际因人因材料而异。</p>
             </div>
 
+            <h4>自动复习阶段</h4>
+            <div class="table-wrap stage-table-wrap">
+              <table class="data-table stage-table">
+                <thead>
+                  <tr>
+                    <th>复习阶段</th>
+                    <th>距上次复习的时间</th>
+                  </tr>
+                </thead>
+                <tbody id="stageTableBody"></tbody>
+              </table>
+            </div>
+
             <h4>设计初衷</h4>
-            <p>把复习安排在“快要忘记”的时候，比考前突击更省力。默认的「艾宾浩斯复习计划」配合 SM-2 算法，根据你的回答质量安排每个词的下次复习；桌宠的定时提醒、主动回忆与情感反馈，让坚持不那么累。</p>
+            <p>把复习安排在“快要忘记”的时候，比考前突击更省力。每个单词都有掌握程度，软件会按 20 分钟、1 小时、1 天、2 天、4 天、7 天、15 天、30 天、60 天的艾宾浩斯阶段自动安排下次复习；答对提升掌握程度并进入下一阶段，答错降低掌握程度并回到第一阶段。下次复习时间相近的单词会自动编成一组一起复习。</p>
           </div>
         </section>
-      </div>
-
-      <!-- 新建/编辑复习计划 -->
-      <div id="planModal" class="modal hidden" role="dialog" aria-modal="true">
-        <div class="modal__dialog">
-          <div class="modal__head">
-            <h3 id="planModalTitle">新建复习计划</h3>
-            <button class="modal__close" data-close="planModal" aria-label="关闭">×</button>
-          </div>
-          <div class="modal__body">
-            <div class="form-field">
-              <span class="form-field__label">计划名称 <em>*</em></span>
-              <input id="newPlanName" type="text" maxlength="40" placeholder="例如：考前冲刺计划" autocomplete="off" />
-            </div>
-            <div class="form-grid form-grid--plan modal__grid">
-              <label class="form-field">
-                <span class="form-field__label">检查间隔（分钟）</span>
-                <input id="newPlanInterval" type="number" min="1" max="1440" value="30" />
-              </label>
-              <label class="form-field">
-                <span class="form-field__label">每日上限（0 = 不限）
-                  <span class="help-tip" tabindex="0" role="note" aria-label="每日上限说明">?<span class="help-tip__bubble">每天最多自动抽查多少个单词。<br />达到上限后，当天不再自动抽查；填 0 表示不限制。</span></span>
-                </span>
-                <input id="newPlanMax" type="number" min="0" max="1000" value="20" />
-              </label>
-              <label class="form-field">
-                <span class="form-field__label">活跃开始（点）</span>
-                <input id="newPlanStart" type="number" min="0" max="23" value="9" />
-              </label>
-              <label class="form-field">
-                <span class="form-field__label">活跃结束（点）</span>
-                <input id="newPlanEnd" type="number" min="0" max="24" value="22" />
-              </label>
-            </div>
-            <div class="form-field modal__grid">
-              <span class="form-field__label">复习词库 <em>*</em></span>
-              <div id="planLibraryPicker" class="check-list"></div>
-            </div>
-            <label class="check-row">
-              <input type="checkbox" id="cfgEnabled" checked />
-              <span>启用定时抽查</span>
-            </label>
-          </div>
-          <div class="modal__actions">
-            <button id="btnCancelPlan" class="btn btn--ghost">取消</button>
-            <button id="btnSavePlan" class="btn btn--primary">创建并启用</button>
-          </div>
-        </div>
-      </div>
-
-      <!-- 新建词库 -->
-      <div id="libraryModal" class="modal hidden" role="dialog" aria-modal="true">
-        <div class="modal__dialog modal__dialog--sm">
-          <div class="modal__head">
-            <h3>新建词库</h3>
-            <button class="modal__close" data-close="libraryModal" aria-label="关闭">×</button>
-          </div>
-          <div class="modal__body">
-            <div class="form-field">
-              <span class="form-field__label">词库名称 <em>*</em></span>
-              <input id="newLibraryName" type="text" maxlength="40" placeholder="例如：考研核心词" autocomplete="off" />
-            </div>
-          </div>
-          <div class="modal__actions">
-            <button id="btnCancelLibrary" class="btn btn--ghost">取消</button>
-            <button id="btnCreateLibrary" class="btn btn--primary">创建</button>
-          </div>
-        </div>
       </div>
 
       <!-- 添加单词 -->
@@ -272,6 +211,23 @@
           <div class="modal__actions">
             <button id="btnCancelAddWord" class="btn btn--ghost">取消</button>
             <button id="btnAddWord" class="btn btn--primary">添加</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 重新学习确认 -->
+      <div id="relearnModal" class="modal hidden" role="dialog" aria-modal="true">
+        <div class="modal__dialog modal__dialog--sm">
+          <div class="modal__head">
+            <h3>重新学习</h3>
+            <button class="modal__close" data-close="relearnModal" aria-label="关闭">×</button>
+          </div>
+          <div class="modal__body">
+            <p id="relearnMessage" class="modal__message"></p>
+          </div>
+          <div class="modal__actions">
+            <button id="btnCancelRelearn" class="btn btn--ghost">取消</button>
+            <button id="btnConfirmRelearn" class="btn btn--primary">确定重新学习</button>
           </div>
         </div>
       </div>

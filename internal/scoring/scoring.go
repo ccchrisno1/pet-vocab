@@ -1,5 +1,5 @@
 // Package scoring 负责把"用户输入的中文释义"与"单词的标准释义"比对，
-// 输出 SM-2 需要的质量分(0-5)以及给前端的反馈信息。
+// 输出回答质量分(0-5)以及给前端的反馈信息。
 // 判分要宽容：学习场景里，意思对就行，不应因措辞不同判错。
 package scoring
 
@@ -13,7 +13,7 @@ import (
 // 否则 Wails 序列化成 Correct/Matched，前端读 result.correct 会是 undefined。
 type Result struct {
 	Correct    bool   `json:"correct"`    // 是否答对（质量>=3）
-	Quality    int    `json:"quality"`    // 映射到 SM-2 的质量分 0-5
+	Quality    int    `json:"quality"`    // 回答质量分 0-5
 	Matched    string `json:"matched"`    // 命中的标准释义（答对时展示）
 	UserInput  string `json:"userInput"`  // 用户输入原文
 	Normalized string `json:"normalized"` // 归一化后的输入
@@ -28,7 +28,7 @@ func Grade(userInput string, accepted []string) Result {
 
 	if norm == "" {
 		r.Correct = false
-		r.Quality = sm2QualityWrong
+		r.Quality = qualityWrong
 		return r
 	}
 
@@ -36,7 +36,7 @@ func Grade(userInput string, accepted []string) Result {
 	for _, a := range accepted {
 		if norm == normalize(a) {
 			r.Correct = true
-			r.Quality = sm2QualityEasy
+			r.Quality = qualityEasy
 			r.Matched = a
 			return r
 		}
@@ -48,7 +48,7 @@ func Grade(userInput string, accepted []string) Result {
 		na := normalize(a)
 		if na != "" && (strings.Contains(norm, na) || strings.Contains(na, norm)) {
 			r.Correct = true
-			r.Quality = sm2QualityGood
+			r.Quality = qualityGood
 			r.Matched = a
 			return r
 		}
@@ -67,26 +67,26 @@ func Grade(userInput string, accepted []string) Result {
 	}
 	if bestRatio >= 0.6 {
 		r.Correct = true
-		r.Quality = sm2QualityHard // 意思接近但不精确，算勉强对
+		r.Quality = qualityHard // 意思接近但不精确，算勉强对
 		r.Matched = bestMatch
 		return r
 	}
 
 	// 4) 答错
 	r.Correct = false
-	r.Quality = sm2QualityWrong
+	r.Quality = qualityWrong
 	if len(accepted) > 0 {
 		r.Matched = accepted[0]
 	}
 	return r
 }
 
-// 质量分常量（与 sm2 包保持一致，这里复制避免循环依赖）
+// 回答质量分常量。
 const (
-	sm2QualityWrong = 1
-	sm2QualityHard  = 3
-	sm2QualityGood  = 4
-	sm2QualityEasy  = 5
+	qualityWrong = 1
+	qualityHard  = 3
+	qualityGood  = 4
+	qualityEasy  = 5
 )
 
 // normalize 归一化文本：去空格、去标点、转小写，便于宽松比对。

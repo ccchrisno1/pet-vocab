@@ -40,7 +40,8 @@ func TestUpdateWordInLibrary(t *testing.T) {
 
 	// 先做一次复习，确认重命名后记忆进度不丢。
 	card, _ := st.GetCard("apple")
-	card.Repetitions = 3
+	card.Mastery = 60
+	card.Stage = 3
 	card.DueAt = time.Now().Add(time.Hour)
 	if err := st.SaveCard(card); err != nil {
 		t.Fatalf("保存 apple 卡片失败: %v", err)
@@ -79,7 +80,7 @@ func TestUpdateWordInLibrary(t *testing.T) {
 		t.Fatalf("重命名后的单词内容不符合预期: %+v", renamed)
 	}
 	newCard, _ := st.GetCard("apples")
-	if newCard == nil || newCard.Repetitions != 3 {
+	if newCard == nil || newCard.Mastery != 60 || newCard.Stage != 3 {
 		t.Fatalf("重命名后记忆进度应保留: %+v", newCard)
 	}
 	if oldCard, _ := st.GetCard("apple"); oldCard != nil {

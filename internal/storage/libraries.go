@@ -155,9 +155,6 @@ func (s *Store) DeleteLibrary(id int64) error {
 	if _, err := tx.Exec(`DELETE FROM library_words WHERE library_id=?`, id); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(`DELETE FROM plan_libraries WHERE library_id=?`, id); err != nil {
-		return err
-	}
 	if _, err := tx.Exec(`DELETE FROM libraries WHERE id=?`, id); err != nil {
 		return err
 	}
@@ -278,7 +275,7 @@ func (s *Store) UpdateWordInLibrary(libraryID int64, oldWord string, entry WordE
 func (s *Store) ListWordsByLibrary(libraryID int64) ([]WordItem, error) {
 	rows, err := s.db.Query(
 		`SELECT d.word, d.accepted, d.pos, d.detail,
-		        COALESCE(c.due_at, 0), COALESCE(c.repetitions, 0)
+		        COALESCE(c.due_at, 0), COALESCE(c.mastery, 0), COALESCE(c.stage, 0)
 		   FROM library_words lw
 		   JOIN dictionary d ON d.word = lw.word
 		   LEFT JOIN cards c ON c.word = d.word
@@ -293,7 +290,7 @@ func (s *Store) ListWordsByLibrary(libraryID int64) ([]WordItem, error) {
 	for rows.Next() {
 		item := WordItem{}
 		var accepted string
-		if err := rows.Scan(&item.Word, &accepted, &item.Pos, &item.Detail, &item.DueAt, &item.Repetitions); err != nil {
+		if err := rows.Scan(&item.Word, &accepted, &item.Pos, &item.Detail, &item.DueAt, &item.Mastery, &item.Stage); err != nil {
 			return nil, err
 		}
 		item.Accepted = splitAccepted(accepted)
