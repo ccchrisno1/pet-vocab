@@ -65,6 +65,30 @@ export namespace main {
 		    return a;
 		}
 	}
+	export class WordForm {
+	    originalWord: string;
+	    word: string;
+	    phonetic: string;
+	    translation: string;
+	    definition: string;
+	    forms: string;
+	    tags: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new WordForm(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.originalWord = source["originalWord"];
+	        this.word = source["word"];
+	        this.phonetic = source["phonetic"];
+	        this.translation = source["translation"];
+	        this.definition = source["definition"];
+	        this.forms = source["forms"];
+	        this.tags = source["tags"];
+	    }
+	}
 
 }
 
@@ -95,11 +119,44 @@ export namespace scoring {
 
 export namespace storage {
 	
-	export class WordItem {
+	export class WordEntry {
 	    word: string;
+	    phonetic: string;
 	    accepted: string[];
 	    pos: string;
 	    detail: string;
+	    translation: string;
+	    definition: string;
+	    forms: string;
+	    tags: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new WordEntry(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.word = source["word"];
+	        this.phonetic = source["phonetic"];
+	        this.accepted = source["accepted"];
+	        this.pos = source["pos"];
+	        this.detail = source["detail"];
+	        this.translation = source["translation"];
+	        this.definition = source["definition"];
+	        this.forms = source["forms"];
+	        this.tags = source["tags"];
+	    }
+	}
+	export class WordItem {
+	    word: string;
+	    phonetic: string;
+	    accepted: string[];
+	    pos: string;
+	    detail: string;
+	    translation: string;
+	    definition: string;
+	    forms: string;
+	    tags: string;
 	    dueAt: number;
 	    mastery: number;
 	    stage: number;
@@ -111,9 +168,14 @@ export namespace storage {
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.word = source["word"];
+	        this.phonetic = source["phonetic"];
 	        this.accepted = source["accepted"];
 	        this.pos = source["pos"];
 	        this.detail = source["detail"];
+	        this.translation = source["translation"];
+	        this.definition = source["definition"];
+	        this.forms = source["forms"];
+	        this.tags = source["tags"];
 	        this.dueAt = source["dueAt"];
 	        this.mastery = source["mastery"];
 	        this.stage = source["stage"];

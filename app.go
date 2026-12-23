@@ -3,9 +3,11 @@ package main
 import (
 	"context"
 	"os"
+	"path/filepath"
 	"sync"
 	"time"
 
+	"pet-vocab/internal/ecdict"
 	"pet-vocab/internal/logging"
 	"pet-vocab/internal/platform"
 	"pet-vocab/internal/scheduler"
@@ -24,10 +26,10 @@ const (
 
 	// 设置窗口是独立的普通桌面窗口（标准标题栏、可缩放、可最小化/关闭）。
 	settingsWindowTitle     = "PetVocab 设置"
-	settingsWindowWidth     = 660
-	settingsWindowHeight    = 700
-	settingsWindowMinWidth  = 560
-	settingsWindowMinHeight = 480
+	settingsWindowWidth     = 840
+	settingsWindowHeight    = 860
+	settingsWindowMinWidth  = 680
+	settingsWindowMinHeight = 560
 )
 
 // App 是 Wails 后端主结构，所有方法都会暴露给前端调用。
@@ -37,6 +39,9 @@ type App struct {
 	scheduler *scheduler.Scheduler
 	mu        sync.Mutex
 	session   *quizSession // 当前正在复习的一组单词
+	dataDir   string
+	dictMu    sync.Mutex
+	dict      *ecdict.Dictionary
 
 	// 设置窗口是一个独立进程（同一个 exe 以设置模式启动），避免和桌宠共用
 	// 透明置顶窗口。以下字段只用于桌宠进程里管理设置子进程。
@@ -65,6 +70,7 @@ func (a *App) startup(ctx context.Context) {
 		logging.Fatalf("打开数据库 %s 失败: %v", dbFile, err)
 	}
 	a.store = st
+	a.dataDir = filepath.Dir(dbFile)
 
 	if a.settingsOnly {
 		logging.Infof("PetVocab 设置窗口后端已启动，pid=%d，数据库=%s", os.Getpid(), dbFile)
@@ -114,7 +120,18 @@ func (a *App) shutdown(ctx context.Context) {
 	if a.store != nil {
 		a.store.Close()
 	}
+	a.closeDictionary()
 	logging.Infof("PetVocab 后端已关闭")
+}
+
+func (a *App) closeDictionary() {
+	a.dictMu.Lock()
+	dict := a.dict
+	a.dict = nil
+	a.dictMu.Unlock()
+	if dict != nil {
+		_ = dict.Close()
+	}
 }
 
 // stopSettingsChild 结束由本进程启动的设置窗口进程（如果还在运行）。

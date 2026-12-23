@@ -26,13 +26,6 @@
         <!-- 复习计划（内置，不可编辑） -->
         <section class="tab-panel" data-panel="plan" role="tabpanel">
           <div class="plan-overview">
-            <div class="plan-overview__head">
-              <div>
-                <h3>艾宾浩斯复习计划</h3>
-                <p class="plan-overview__hint">软件自动按遗忘曲线为每个单词安排复习，无需填写任何计划。</p>
-              </div>
-            </div>
-
             <div class="overview-summary">
               <div class="overview-stat overview-stat--primary">
                 <span>单词总数</span>
@@ -45,9 +38,16 @@
             </div>
 
             <div class="overview-details">
-              <div class="overview-detail">
-                <span class="overview-detail__label">下次复习时间</span>
+              <div class="overview-detail overview-detail--next">
+                <span class="overview-detail__label">
+                  下次复习时间
+                  <span id="reviewTimeHelp" class="plan-help" tabindex="0" role="button" aria-label="查看复习安排说明" aria-describedby="reviewTimeTip">?</span>
+                </span>
                 <b id="nextReviewAt">暂无</b>
+                <div id="reviewTimeTip" class="plan-help__tip" role="tooltip">
+                  <p>每个单词会按艾宾浩斯遗忘曲线自动安排复习：20 分钟、1 小时、1 天……具体阶段和间隔可以在“关于”页查看。</p>
+                  <button id="btnGoAbout" type="button" class="plan-help__link">查看自动复习阶段 →</button>
+                </div>
               </div>
               <div class="overview-detail">
                 <span class="overview-detail__label">待复习单词数</span>
@@ -61,8 +61,6 @@
                 </div>
               </div>
             </div>
-
-            <p id="groupNote" class="plan-overview__note"></p>
           </div>
         </section>
 
@@ -85,21 +83,19 @@
               <button id="btnAddWordOpen" class="btn btn--primary btn--sm">＋ 添加单词</button>
             </div>
           </div>
-          <div class="table-wrap">
+          <div class="table-wrap table-wrap--words">
             <table class="data-table data-table--words">
               <colgroup>
                 <col style="width: 34px" />
-                <col style="width: 17%" />
-                <col style="width: 20%" />
-                <col style="width: 16%" />
-                <col style="width: 14%" />
                 <col style="width: 28%" />
+                <col style="width: 27%" />
+                <col style="width: 17%" />
+                <col style="width: 23%" />
               </colgroup>
               <thead>
                 <tr>
                   <th class="col-check"><input type="checkbox" id="selectAllWords" aria-label="全选当前页" /></th>
                   <th>单词</th>
-                  <th>释义</th>
                   <th>掌握程度</th>
                   <th>下次复习</th>
                   <th class="col-actions">操作</th>
@@ -181,32 +177,30 @@
         </section>
       </div>
 
-      <!-- 添加单词 -->
+      <!-- 添加 / 编辑单词（词典布局） -->
       <div id="wordModal" class="modal hidden" role="dialog" aria-modal="true">
-        <div class="modal__dialog">
+        <div class="modal__dialog modal__dialog--word">
           <div class="modal__head">
             <h3 id="wordModalTitle">添加单词</h3>
             <button class="modal__close" data-close="wordModal" aria-label="关闭">×</button>
           </div>
           <div class="modal__body">
-            <div class="form-grid">
-              <label class="form-field">
-                <span class="form-field__label">单词 <em>*</em></span>
-                <input id="newWord" type="text" placeholder="例如 resilient" autocomplete="off" />
+            <div class="word-head">
+              <label class="word-head__word">
+                <span class="word-head__label">单词 <em>*</em></span>
+                <input id="newWord" type="text" placeholder="输入英文单词，例如 good" autocomplete="off" />
               </label>
-              <label class="form-field">
-                <span class="form-field__label">词性</span>
-                <input id="newPos" type="text" placeholder="例如 adj." autocomplete="off" />
-              </label>
-              <label class="form-field form-field--full">
-                <span class="form-field__label">可接受释义 <em>*</em></span>
-                <input id="newAccepted" type="text" placeholder="多个释义用 / 或逗号分隔" autocomplete="off" />
-              </label>
-              <label class="form-field form-field--full">
-                <span class="form-field__label">详情 / 例句</span>
-                <textarea id="newDetail" rows="3" placeholder="可选"></textarea>
-              </label>
+              <div class="word-head__phonetic">
+                <span class="word-head__label">音标</span>
+                <div id="wordPhoneticArea" class="word-phonetic-area"></div>
+              </div>
             </div>
+            <div id="wordLookupStatus" class="word-lookup__status"></div>
+            <div class="word-tabs" role="tablist" aria-label="释义类型">
+              <button class="word-tab is-active" data-dict-tab="translation" type="button" role="tab" aria-selected="true">释义</button>
+              <button class="word-tab" data-dict-tab="definition" type="button" role="tab" aria-selected="false">英文释义</button>
+            </div>
+            <div id="wordDict" class="word-dict"></div>
           </div>
           <div class="modal__actions">
             <button id="btnCancelAddWord" class="btn btn--ghost">取消</button>

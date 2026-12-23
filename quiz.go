@@ -22,18 +22,23 @@ const (
 
 // QuizPayload 推送给前端的一张复习卡。
 type QuizPayload struct {
-	Word   string `json:"word"`
-	Pos    string `json:"pos"`
-	Detail string `json:"detail"`
-	Index  int    `json:"index"` // 当前是组内第几个（从 1 开始）
-	Total  int    `json:"total"` // 当前组一共几个单词
+	Word        string `json:"word"`
+	Pos         string `json:"pos"`
+	Detail      string `json:"detail"`
+	Scope       string `json:"scope"`       // 本次提问的词性，例如“名词”或“形容词”
+	Index       int    `json:"index"`       // 当前是组内第几个单词（从 1 开始）
+	Total       int    `json:"total"`       // 当前组一共几个单词
+	PromptIndex int    `json:"promptIndex"` // 当前是这个词的第几个词性问题（从 1 开始）
+	PromptTotal int    `json:"promptTotal"` // 当前这个词一共要回答几个词性问题
 }
 
 type quizSession struct {
-	cards    []*ebbinghaus.Card
-	index    int
-	answered bool
-	source   string
+	cards       []*ebbinghaus.Card
+	index       int
+	prompts     []quizScope // 当前单词本次要依次回答的词性问题
+	promptIndex int
+	answered    bool
+	source      string
 }
 
 // ReviewOverview 是设置页“复习计划”展示的内置节奏和整体进度。
@@ -63,6 +68,14 @@ func (a *App) currentCard() *ebbinghaus.Card {
 	return a.currentCardLocked()
 }
 
+// currentPromptLocked 返回当前单词正在考察的词性问题；调用前必须持有 a.mu。
+func (a *App) currentPromptLocked() *quizScope {
+	if a.session == nil || a.session.promptIndex < 0 || a.session.promptIndex >= len(a.session.prompts) {
+		return nil
+	}
+	return &a.session.prompts[a.session.promptIndex]
+}
+
 // emitCurrentQuiz 把当前组内的当前单词推给前端。
 func (a *App) emitCurrentQuiz(source string) bool {
 	a.mu.Lock()
@@ -73,6 +86,7 @@ func (a *App) emitCurrentQuiz(source string) bool {
 	card := a.currentCardLocked()
 	index := a.session.index + 1
 	total := len(a.session.cards)
+	needsPrompts := len(a.session.prompts) == 0
 	a.mu.Unlock()
 	if card == nil {
 		return false
@@ -87,15 +101,41 @@ func (a *App) emitCurrentQuiz(source string) bool {
 		pos = entry.Pos
 		detail = entry.Detail
 	}
+	if needsPrompts {
+		prompts := chooseQuizPrompts(entry)
+		a.mu.Lock()
+		if a.session == nil || a.session.index != index-1 {
+			a.mu.Unlock()
+			return false
+		}
+		if len(a.session.prompts) == 0 {
+			a.session.prompts = prompts
+			a.session.promptIndex = 0
+		}
+		a.mu.Unlock()
+	}
+
+	a.mu.Lock()
+	if a.session == nil || a.session.index != index-1 ||
+		len(a.session.prompts) == 0 || a.session.promptIndex >= len(a.session.prompts) {
+		a.mu.Unlock()
+		return false
+	}
+	prompt := a.session.prompts[a.session.promptIndex]
+	promptIndex := a.session.promptIndex + 1
+	promptTotal := len(a.session.prompts)
+	a.mu.Unlock()
 	if hwnd := platform.MainWindowHandle(); hwnd != 0 {
 		platform.ShowPetForQuiz(hwnd)
 	}
 	if a.ctx != nil {
 		runtime.EventsEmit(a.ctx, "quiz:show", QuizPayload{
-			Word: card.Word, Pos: pos, Detail: detail, Index: index, Total: total,
+			Word: card.Word, Pos: pos, Detail: detail, Scope: prompt.Label,
+			Index: index, Total: total, PromptIndex: promptIndex, PromptTotal: promptTotal,
 		})
 	}
-	logging.Infof("%s: 弹出第 %d/%d 个单词 %s", source, index, total, card.Word)
+	logging.Infof("%s: 弹出第 %d/%d 个单词 %s（提问范围：%s，词性问题 %d/%d）",
+		source, index, total, card.Word, prompt.Label, promptIndex, promptTotal)
 	return true
 }
 
@@ -183,7 +223,23 @@ func (a *App) NextQuizWord() bool {
 		a.mu.Unlock()
 		return false
 	}
+	a.session.answered = false
+	// 同一个单词选择了多个词性时，先依次问完这个词的各个词性。
+	// 这时仍然停留在同一张单词卡上，组内“第 x / y 个单词”的进度不变。
+	if a.session.promptIndex+1 < len(a.session.prompts) {
+		a.session.promptIndex++
+		source := a.session.source
+		a.mu.Unlock()
+		return a.emitCurrentQuiz(source)
+	}
+	return a.advanceToNextWordLocked()
+}
+
+// advanceToNextWordLocked 跳过当前单词剩余的词性问题，进入组内下一个单词。
+func (a *App) advanceToNextWordLocked() bool {
 	a.session.index++
+	a.session.prompts = nil
+	a.session.promptIndex = 0
 	a.session.answered = false
 	if a.session.index >= len(a.session.cards) {
 		a.session = nil
@@ -210,12 +266,14 @@ func (a *App) QuizDismissed() {
 func (a *App) SubmitAnswer(userInput string) scoring.Result {
 	a.mu.Lock()
 	card := a.currentCardLocked()
-	if card == nil || a.session == nil || a.session.answered {
+	prompt := a.currentPromptLocked()
+	if card == nil || prompt == nil || a.session.answered {
 		a.mu.Unlock()
 		logging.Debugf("SubmitAnswer: 当前没有可判分的单词")
 		return scoring.Result{Correct: false, Quality: 0, Matched: ""}
 	}
 	a.session.answered = true
+	scope := *prompt
 	a.mu.Unlock()
 
 	entry, err := a.store.GetWord(card.Word)
@@ -223,7 +281,9 @@ func (a *App) SubmitAnswer(userInput string) scoring.Result {
 		logging.Warnf("读取单词 %s 失败: %v", card.Word, err)
 	}
 	accepted := []string{}
-	if entry != nil {
+	if len(scope.Accepted) > 0 {
+		accepted = scope.Accepted
+	} else if entry != nil {
 		accepted = entry.Accepted
 	}
 	result := scoring.Grade(userInput, accepted)
@@ -232,8 +292,8 @@ func (a *App) SubmitAnswer(userInput string) scoring.Result {
 	if err := a.store.SaveCard(card); err != nil {
 		logging.Warnf("保存单词 %s 的记忆卡失败: %v", card.Word, err)
 	}
-	logging.Infof("判分: word=%s quality=%d correct=%v 掌握程度=%d stage=%d",
-		card.Word, result.Quality, result.Correct, card.Mastery, card.Stage)
+	logging.Infof("判分: word=%s scope=%q quality=%d correct=%v 掌握程度=%d stage=%d",
+		card.Word, scope.Label, result.Quality, result.Correct, card.Mastery, card.Stage)
 	return result
 }
 
@@ -251,7 +311,12 @@ func (a *App) SkipCurrent() bool {
 		logging.Warnf("保存单词 %s 的记忆卡失败: %v", card.Word, err)
 	}
 	logging.Infof("跳过本次复习: %s（推迟到 %s）", card.Word, card.DueAt.Format("15:04:05"))
-	return a.NextQuizWord()
+	a.mu.Lock()
+	if a.session == nil {
+		a.mu.Unlock()
+		return false
+	}
+	return a.advanceToNextWordLocked()
 }
 
 // syncQuizWithStore 如果当前复习组里的单词已在设置窗口被删除或重命名，取消整组复习。
@@ -325,14 +390,30 @@ func (a *App) GetReviewOverview() (ReviewOverview, error) {
 	if a.store == nil {
 		return overview, nil
 	}
-	stats, err := a.store.GetCardStats(time.Now())
+	now := time.Now()
+	stats, err := a.store.GetCardStats(now)
 	if err != nil {
 		return overview, err
 	}
 	overview.TotalWords = stats.TotalWords
 	overview.MasteredWords = stats.MasteredWords
-	overview.NextReviewAt = stats.NextReviewAt
-	overview.DueWords = stats.DueWords
 	overview.AverageMastery = stats.AverageMastery
+
+	// “待复习单词数”表示下一组需要复习的单词数（与桌宠实际弹出的分组一致），
+	// 不是所有已经逾期单词的总数。
+	group, err := a.store.NextDueReviewGroup(now, reviewGroupWindow, reviewGroupLimit)
+	if err != nil {
+		return overview, err
+	}
+	if len(group) == 0 {
+		group, err = a.store.NextUpcomingReviewGroup(reviewGroupWindow, reviewGroupLimit)
+		if err != nil {
+			return overview, err
+		}
+	}
+	if len(group) > 0 {
+		overview.NextReviewAt = group[0].DueAt.Unix()
+		overview.DueWords = len(group)
+	}
 	return overview, nil
 }

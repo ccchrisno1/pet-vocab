@@ -4,6 +4,7 @@ package storage
 
 import (
 	"database/sql"
+	"strings"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -52,10 +53,15 @@ func (s *Store) migrate() error {
 	stmts := []string{
 		createCardsTableSQL,
 		`CREATE TABLE IF NOT EXISTS dictionary (
-			word     TEXT PRIMARY KEY,
-			accepted TEXT NOT NULL,
-			pos      TEXT NOT NULL,
-			detail   TEXT NOT NULL
+			word        TEXT PRIMARY KEY,
+			phonetic    TEXT NOT NULL DEFAULT '',
+			accepted    TEXT NOT NULL,
+			pos         TEXT NOT NULL,
+			detail      TEXT NOT NULL,
+			translation TEXT NOT NULL DEFAULT '',
+			definition  TEXT NOT NULL DEFAULT '',
+			forms       TEXT NOT NULL DEFAULT '',
+			tags        TEXT NOT NULL DEFAULT ''
 		)`,
 		`CREATE TABLE IF NOT EXISTS settings (
 			key   TEXT PRIMARY KEY,
@@ -86,6 +92,9 @@ func (s *Store) migrate() error {
 	if err := s.migrateLegacyCards(); err != nil {
 		return err
 	}
+	if err := s.migrateDictionaryColumns(); err != nil {
+		return err
+	}
 	return s.removeDefaultLibraries()
 }
 
@@ -109,6 +118,130 @@ func (s *Store) tableHasColumn(table, column string) (bool, error) {
 		}
 	}
 	return false, rows.Err()
+}
+
+// migrateDictionaryColumns 为旧版 dictionary 表补上音标字段，并尽量从旧的 ECDICT 详情中恢复音标。
+func (s *Store) migrateDictionaryColumns() error {
+	columns := []struct{ name, ddl string }{
+		{"phonetic", "phonetic TEXT NOT NULL DEFAULT '' "},
+		{"translation", "translation TEXT NOT NULL DEFAULT '' "},
+		{"definition", "definition TEXT NOT NULL DEFAULT '' "},
+		{"forms", "forms TEXT NOT NULL DEFAULT '' "},
+		{"tags", "tags TEXT NOT NULL DEFAULT '' "},
+	}
+	for _, col := range columns {
+		has, err := s.tableHasColumn("dictionary", col.name)
+		if err != nil {
+			return err
+		}
+		if !has {
+			if _, err := s.db.Exec(`ALTER TABLE dictionary ADD COLUMN ` + col.ddl); err != nil {
+				return err
+			}
+		}
+	}
+
+	rows, err := s.db.Query(`SELECT word, phonetic, detail, translation, definition, forms, tags FROM dictionary`)
+	if err != nil {
+		return err
+	}
+	type rowData struct {
+		word, phonetic, detail, translation, definition, forms, tags string
+	}
+	var all []rowData
+	for rows.Next() {
+		var r rowData
+		if err := rows.Scan(&r.word, &r.phonetic, &r.detail, &r.translation, &r.definition, &r.forms, &r.tags); err != nil {
+			rows.Close()
+			return err
+		}
+		all = append(all, r)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	rows.Close()
+
+	type change struct{ word, phonetic, translation, definition, forms, tags string }
+	var changes []change
+	for _, r := range all {
+		n := change{word: r.word, phonetic: r.phonetic, translation: r.translation, definition: r.definition, forms: r.forms, tags: r.tags}
+		if n.phonetic == "" {
+			n.phonetic = phoneticFromLegacyDetail(r.detail)
+		}
+		if n.translation == "" && n.definition == "" && n.forms == "" && n.tags == "" && r.detail != "" {
+			n.translation, n.definition, n.forms, n.tags = parseLegacyDetail(r.detail)
+		}
+		if n != (change{word: r.word, phonetic: r.phonetic, translation: r.translation, definition: r.definition, forms: r.forms, tags: r.tags}) {
+			changes = append(changes, n)
+		}
+	}
+	if len(changes) == 0 {
+		return nil
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, c := range changes {
+		if _, err := tx.Exec(`UPDATE dictionary SET phonetic=?, translation=?, definition=?, forms=?, tags=? WHERE word=?`,
+			c.phonetic, c.translation, c.definition, c.forms, c.tags, c.word); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+func phoneticFromLegacyDetail(detail string) string {
+	line := detail
+	if i := strings.IndexByte(line, '\n'); i >= 0 {
+		line = line[:i]
+	}
+	if !strings.HasPrefix(line, "音标：/") {
+		return ""
+	}
+	ph := strings.TrimPrefix(line, "音标：/")
+	ph = strings.TrimSuffix(ph, "/")
+	return strings.TrimSpace(ph)
+}
+
+// parseLegacyDetail 从旧版合并的详情文本中恢复结构化词典字段。
+func parseLegacyDetail(detail string) (translation, definition, forms, tags string) {
+	section := ""
+	var tr, def []string
+	for _, line := range strings.Split(detail, "\n") {
+		t := strings.TrimSpace(line)
+		switch {
+		case t == "中文释义：":
+			section = "translation"
+			continue
+		case t == "英文释义：":
+			section = "definition"
+			continue
+		case strings.HasPrefix(t, "词形变化："):
+			forms = strings.TrimSpace(strings.TrimPrefix(t, "词形变化："))
+			section = ""
+			continue
+		case strings.HasPrefix(t, "考试标签："):
+			tags = strings.TrimSpace(strings.TrimPrefix(t, "考试标签："))
+			section = ""
+			continue
+		case strings.HasPrefix(t, "音标：") || strings.HasPrefix(t, "词性："):
+			section = ""
+			continue
+		}
+		if t == "" || t == "…" {
+			continue
+		}
+		if section == "translation" {
+			tr = append(tr, t)
+		} else if section == "definition" {
+			def = append(def, t)
+		}
+	}
+	return strings.Join(tr, "\n"), strings.Join(def, "\n"), forms, tags
 }
 
 // migrateLegacyCards 把旧版 SM-2 cards 表转换为“掌握程度 + 艾宾浩斯阶段”的新结构。

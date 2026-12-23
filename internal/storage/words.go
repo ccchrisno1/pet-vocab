@@ -10,10 +10,15 @@ import (
 
 // WordEntry 词库条目：单词 + 可接受的标准释义（多个同义词用分隔存）。
 type WordEntry struct {
-	Word     string   `json:"word"`
-	Accepted []string `json:"accepted"` // 可接受的中文释义
-	Pos      string   `json:"pos"`      // 词性
-	Detail   string   `json:"detail"`   // 详细说明（例句/用法），答错时"看详情"用
+	Word        string   `json:"word"`
+	Phonetic    string   `json:"phonetic"`
+	Accepted    []string `json:"accepted"`    // 可接受的中文释义
+	Pos         string   `json:"pos"`         // 词性
+	Detail      string   `json:"detail"`      // 详细说明（例句/用法），答错时"看详情"用
+	Translation string   `json:"translation"` // 中文释义原文（带词性标记）
+	Definition  string   `json:"definition"`  // 英文释义
+	Forms       string   `json:"forms"`       // 词形变化
+	Tags        string   `json:"tags"`        // 考试标签
 }
 
 // --- 词库操作 ---
@@ -22,9 +27,13 @@ type WordEntry struct {
 func (s *Store) UpsertWord(e WordEntry) error {
 	accepted := joinAccepted(e.Accepted)
 	_, err := s.db.Exec(
-		`INSERT INTO dictionary(word, accepted, pos, detail) VALUES(?,?,?,?)
-		 ON CONFLICT(word) DO UPDATE SET accepted=?, pos=?, detail=?`,
-		e.Word, accepted, e.Pos, e.Detail, accepted, e.Pos, e.Detail)
+		`INSERT INTO dictionary(word, phonetic, accepted, pos, detail, translation, definition, forms, tags)
+		 VALUES(?,?,?,?,?,?,?,?,?)
+		 ON CONFLICT(word) DO UPDATE SET
+		   phonetic=excluded.phonetic, accepted=excluded.accepted, pos=excluded.pos, detail=excluded.detail,
+		   translation=excluded.translation, definition=excluded.definition, forms=excluded.forms, tags=excluded.tags`,
+		e.Word, e.Phonetic, accepted, e.Pos, e.Detail,
+		e.Translation, e.Definition, e.Forms, e.Tags)
 	if err != nil {
 		return err
 	}
@@ -38,16 +47,20 @@ func (s *Store) UpsertWord(e WordEntry) error {
 
 // GetWord 取词库条目。
 func (s *Store) GetWord(word string) (*WordEntry, error) {
-	var accepted, pos, detail string
-	err := s.db.QueryRow(`SELECT accepted, pos, detail FROM dictionary WHERE word=?`, word).
-		Scan(&accepted, &pos, &detail)
+	var phonetic, accepted, pos, detail, translation, definition, forms, tags string
+	err := s.db.QueryRow(
+		`SELECT phonetic, accepted, pos, detail, translation, definition, forms, tags FROM dictionary WHERE word=?`, word).
+		Scan(&phonetic, &accepted, &pos, &detail, &translation, &definition, &forms, &tags)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	return &WordEntry{Word: word, Accepted: splitAccepted(accepted), Pos: pos, Detail: detail}, nil
+	return &WordEntry{
+		Word: word, Phonetic: phonetic, Accepted: splitAccepted(accepted), Pos: pos, Detail: detail,
+		Translation: translation, Definition: definition, Forms: forms, Tags: tags,
+	}, nil
 }
 
 // UpdateWord 编辑全局单词列表中的一个单词（不再依赖词库）。
@@ -67,6 +80,11 @@ func (s *Store) UpdateWord(oldWord string, entry WordEntry) error {
 	}
 	pos := strings.TrimSpace(entry.Pos)
 	detail := strings.TrimSpace(entry.Detail)
+	phonetic := strings.TrimSpace(entry.Phonetic)
+	translation := strings.TrimSpace(entry.Translation)
+	definition := strings.TrimSpace(entry.Definition)
+	forms := strings.TrimSpace(entry.Forms)
+	tags := strings.TrimSpace(entry.Tags)
 
 	tx, err := s.db.Begin()
 	if err != nil {
@@ -91,8 +109,9 @@ func (s *Store) UpdateWord(oldWord string, entry WordEntry) error {
 			return err
 		}
 		res, err := tx.Exec(
-			`UPDATE dictionary SET word=?, accepted=?, pos=?, detail=? WHERE word=?`,
-			newWord, accepted, pos, detail, oldWord)
+			`UPDATE dictionary SET word=?, phonetic=?, accepted=?, pos=?, detail=?,
+			        translation=?, definition=?, forms=?, tags=? WHERE word=?`,
+			newWord, phonetic, accepted, pos, detail, translation, definition, forms, tags, oldWord)
 		if err != nil {
 			return err
 		}
@@ -110,8 +129,9 @@ func (s *Store) UpdateWord(oldWord string, entry WordEntry) error {
 	}
 
 	res, err := tx.Exec(
-		`UPDATE dictionary SET accepted=?, pos=?, detail=? WHERE word=?`,
-		accepted, pos, detail, oldWord)
+		`UPDATE dictionary SET phonetic=?, accepted=?, pos=?, detail=?,
+		        translation=?, definition=?, forms=?, tags=? WHERE word=?`,
+		phonetic, accepted, pos, detail, translation, definition, forms, tags, oldWord)
 	if err != nil {
 		return err
 	}
@@ -146,13 +166,18 @@ func (s *Store) DeleteWord(word string) error {
 
 // WordItem 是词库列表项：词库信息 + 记忆卡状态（设置页展示用）。
 type WordItem struct {
-	Word     string   `json:"word"`
-	Accepted []string `json:"accepted"`
-	Pos      string   `json:"pos"`
-	Detail   string   `json:"detail"`
-	DueAt    int64    `json:"dueAt"`   // 下次到期时间（Unix 秒），0 表示没有记忆卡
-	Mastery  int      `json:"mastery"` // 掌握程度 0-100
-	Stage    int      `json:"stage"`   // 艾宾浩斯阶段
+	Word        string   `json:"word"`
+	Phonetic    string   `json:"phonetic"`
+	Accepted    []string `json:"accepted"`
+	Pos         string   `json:"pos"`
+	Detail      string   `json:"detail"`
+	Translation string   `json:"translation"`
+	Definition  string   `json:"definition"`
+	Forms       string   `json:"forms"`
+	Tags        string   `json:"tags"`
+	DueAt       int64    `json:"dueAt"`   // 下次到期时间（Unix 秒），0 表示没有记忆卡
+	Mastery     int      `json:"mastery"` // 掌握程度 0-100
+	Stage       int      `json:"stage"`   // 艾宾浩斯阶段
 }
 
 func joinAccepted(a []string) string {

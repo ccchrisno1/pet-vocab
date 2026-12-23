@@ -113,6 +113,16 @@ html, body {
   font-size: 11px;
   white-space: nowrap;
 }
+.quiz-card__scope {
+  display: inline-block;
+  margin: -3px 0 8px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #f3f8fd;
+  color: #2980b9;
+  font-size: 11px;
+  font-weight: 600;
+}
 
 .quiz-card__input {
   width: 100%;
@@ -164,6 +174,7 @@ html, body {
   font-size: 12px;
   color: #7d6608;
   line-height: 1.5;
+  white-space: pre-wrap;
   max-height: 100px;
   overflow-y: auto;
 }

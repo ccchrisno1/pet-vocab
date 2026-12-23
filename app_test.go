@@ -15,17 +15,22 @@ import (
 
 func newTestApp(t *testing.T) (*App, *storage.Store) {
 	t.Helper()
-	st, err := storage.Open(filepath.Join(t.TempDir(), "test.db"))
+	dataDir := t.TempDir()
+	st, err := storage.Open(filepath.Join(dataDir, "test.db"))
 	if err != nil {
 		t.Fatalf("打开数据库失败: %v", err)
 	}
-	t.Cleanup(func() { _ = st.Close() })
-	return &App{store: st}, st
+	a := &App{store: st, dataDir: dataDir}
+	t.Cleanup(func() {
+		a.closeDictionary()
+		_ = st.Close()
+	})
+	return a, st
 }
 
 func addTestWord(t *testing.T, a *App, word, accepted string) {
 	t.Helper()
-	if err := a.AddWord(word, accepted, "", ""); err != nil {
+	if err := a.store.UpsertWord(storage.WordEntry{Word: word, Accepted: splitCSV(accepted)}); err != nil {
 		t.Fatalf("添加单词 %s 失败: %v", word, err)
 	}
 }
@@ -251,7 +256,7 @@ func TestDeleteCurrentWordCancelsGroup(t *testing.T) {
 
 func TestUpdateWord(t *testing.T) {
 	a, _ := newTestApp(t)
-	if err := a.AddWord("apple", "苹果", "n.", "旧详情"); err != nil {
+	if err := a.store.UpsertWord(storage.WordEntry{Word: "apple", Accepted: []string{"苹果"}, Pos: "n.", Detail: "旧详情"}); err != nil {
 		t.Fatalf("添加单词失败: %v", err)
 	}
 	setCardProgress(t, a.store, "apple", 60, 3, time.Now().Add(-time.Second))
@@ -292,9 +297,7 @@ func TestUpdateWord(t *testing.T) {
 	}
 	a.NextQuizWord()
 
-	if err := a.AddWord("banana", "香蕉", "", ""); err != nil {
-		t.Fatalf("添加 banana 失败: %v", err)
-	}
+	addTestWord(t, a, "banana", "香蕉")
 	if err := a.UpdateWord("apples", "banana", "苹果", "", ""); err == nil {
 		t.Fatal("重命名为已存在的单词应失败")
 	}
@@ -320,6 +323,230 @@ func TestGlobalWordCRUD(t *testing.T) {
 	if items := listAllWords(t, a); len(items) != 1 || items[0].Word != "banana" {
 		t.Fatalf("删除后的单词列表不符合预期: %+v", items)
 	}
+}
+
+func TestAddWordAutoFillsFromECDICT(t *testing.T) {
+	a, _ := newTestApp(t)
+	if err := a.AddWord("  Apple  "); err != nil {
+		t.Fatalf("自动查词添加失败: %v", err)
+	}
+	items := listAllWords(t, a)
+	if len(items) != 1 || items[0].Word != "apple" {
+		t.Fatalf("应按 ECDICT 词条添加 apple: %+v", items)
+	}
+	entry := items[0]
+	if entry.Pos == "" || !strings.Contains(entry.Pos, "n.") {
+		t.Fatalf("应自动填充词性: %+v", entry)
+	}
+	if entry.Phonetic == "" {
+		t.Fatalf("应自动填充音标: %+v", entry)
+	}
+	if len(entry.Accepted) == 0 || !strings.Contains(strings.Join(entry.Accepted, "|"), "苹果") {
+		t.Fatalf("应自动填充中文释义: %+v", entry)
+	}
+	if !strings.Contains(entry.Detail, "音标") || !strings.Contains(entry.Detail, "英文释义") {
+		t.Fatalf("详情应包含音标和英文释义: %q", entry.Detail)
+	}
+	card, _ := a.store.GetCard("apple")
+	if card == nil || card.Mastery != 0 || card.Stage != 0 {
+		t.Fatalf("新添加的单词应建立记忆卡并处于初始阶段: %+v", card)
+	}
+	if wait := time.Until(card.DueAt); wait < 19*time.Minute || wait > 21*time.Minute {
+		t.Fatalf("新添加的单词应在约 20 分钟后首次复习: due=%v", card.DueAt)
+	}
+	// 大小写不同仍然是同一个 ECDICT 词条，不应重复创建。
+	if err := a.AddWord("APPLE"); err != nil {
+		t.Fatalf("大写重新添加失败: %v", err)
+	}
+	if items := listAllWords(t, a); len(items) != 1 {
+		t.Fatalf("大小写不同的同一单词不应重复: %+v", items)
+	}
+	if err := a.AddWord("zzzz-not-in-dictionary"); err == nil {
+		t.Fatal("ECDICT 未收录的单词应返回错误")
+	}
+}
+
+func TestLookupWordAndSaveWordWithEditedDictionaryFields(t *testing.T) {
+	a, _ := newTestApp(t)
+	entry, err := a.LookupWord("Apple")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if entry.Word != "apple" || entry.Phonetic == "" || !strings.Contains(strings.Join(entry.Accepted, "|"), "苹果") {
+		t.Fatalf("LookupWord 返回的词典内容不符合预期: %+v", entry)
+	}
+	missing, err := a.LookupWord("zzzz-not-in-dictionary")
+	if err != nil || missing.Word != "" {
+		t.Fatalf("未收录单词 LookupWord 应返回空条目: %+v err=%v", missing, err)
+	}
+
+	// 保存用户在表单里用铅笔修改过的词典字段。
+	if err := a.SaveWord("", "apple", entry.Phonetic, "苹果 / 苹果树", "n. / v.", "自定义详情"); err != nil {
+		t.Fatalf("SaveWord 新增失败: %v", err)
+	}
+	got, _ := a.store.GetWord("apple")
+	if got == nil || got.Phonetic != entry.Phonetic || got.Pos != "n. / v." || got.Detail != "自定义详情" {
+		t.Fatalf("保存后的词典字段不符合预期: %+v", got)
+	}
+	if strings.Join(got.Accepted, "|") != "苹果|苹果树" {
+		t.Fatalf("保存后的释义不符合预期: %v", got.Accepted)
+	}
+
+	// 编辑时只改释义和详情，音标仍可单独修改。
+	if err := a.SaveWord("apple", "apple", "ˈæpəl", "苹果, 苹果公司", "n.", "新的详情"); err != nil {
+		t.Fatalf("SaveWord 编辑失败: %v", err)
+	}
+	got, _ = a.store.GetWord("apple")
+	if got == nil || got.Phonetic != "ˈæpəl" || got.Detail != "新的详情" || strings.Join(got.Accepted, "|") != "苹果|苹果公司" {
+		t.Fatalf("编辑后的词典字段不符合预期: %+v", got)
+	}
+	setCardProgress(t, a.store, "apple", 60, 3, time.Now().Add(time.Hour))
+	if err := a.SaveWord("apple", "apples", got.Phonetic, "苹果们", "n.", "复数详情"); err != nil {
+		t.Fatalf("SaveWord 重命名失败: %v", err)
+	}
+	renamed, _ := a.store.GetWord("apples")
+	if renamed == nil || renamed.Phonetic != got.Phonetic || renamed.Detail != "复数详情" {
+		t.Fatalf("重命名后的词典字段不符合预期: %+v", renamed)
+	}
+	renamedCard, _ := a.store.GetCard("apples")
+	if renamedCard == nil || renamedCard.Mastery != 60 || renamedCard.Stage != 3 {
+		t.Fatalf("重命名后应保留掌握程度: %+v", renamedCard)
+	}
+	if oldCard, _ := a.store.GetCard("apple"); oldCard != nil {
+		t.Fatalf("重命名后旧记忆卡不应存在: %+v", oldCard)
+	}
+	// ECDICT 没收录的词也可以由用户用铅笔补全后保存。
+	if err := a.SaveWord("", "my-custom-word", "maɪ", "我的词 / 自定义词", "n.", "手动补充的详情"); err != nil {
+		t.Fatalf("手动补充单词失败: %v", err)
+	}
+	if got, _ := a.store.GetWord("my-custom-word"); got == nil || got.Phonetic != "maɪ" {
+		t.Fatalf("手动补充的单词未保存完整: %+v", got)
+	}
+}
+
+func TestSaveWordFormAndPOSScopedQuestions(t *testing.T) {
+	a, _ := newTestApp(t)
+	form := WordForm{
+		Word:        "good",
+		Phonetic:    "ɡʊd",
+		Translation: "n. 善行, 好处, 利益\na. 好的, 优良的, 上等的",
+		Definition:  "n. benefit\na. having desirable qualities",
+		Forms:       "最高级：best；比较级：better",
+		Tags:        "中考 / 高考 / 雅思",
+	}
+	if err := a.SaveWordForm(form); err != nil {
+		t.Fatalf("SaveWordForm 失败: %v", err)
+	}
+	entry, _ := a.store.GetWord("good")
+	if entry == nil {
+		t.Fatal("保存后应能读到 good")
+	}
+	if entry.Pos != "n. / adj." || entry.Forms != form.Forms || entry.Tags != form.Tags {
+		t.Fatalf("结构化字段不符合预期: %+v", entry)
+	}
+	if entry.Detail == "" || !strings.Contains(entry.Detail, "词形变化：最高级：best；比较级：better") {
+		t.Fatalf("详情应由结构化字段重新生成: %q", entry.Detail)
+	}
+
+	choices := quizChoices(entry)
+	if len(choices) != 3 {
+		t.Fatalf("good 应有名词、形容词、全部词性三个考察方案: %+v", choices)
+	}
+	var noun, adj quizScope
+	var both []quizScope
+	for _, choice := range choices {
+		if len(choice) == 1 {
+			switch choice[0].Label {
+			case "名词":
+				noun = choice[0]
+			case "形容词":
+				adj = choice[0]
+			}
+		} else if len(choice) == 2 {
+			both = choice
+		}
+	}
+	if noun.Label == "" || adj.Label == "" || len(both) != 2 ||
+		both[0].Label != "名词" || both[1].Label != "形容词" {
+		t.Fatalf("考察方案应为名词、形容词，以及依次名词+形容词: %+v", choices)
+	}
+	if !containsString(noun.Accepted, "善行") || containsString(noun.Accepted, "好的") {
+		t.Fatalf("名词范围只应包含名词释义: %v", noun.Accepted)
+	}
+	if !containsString(adj.Accepted, "好的") || containsString(adj.Accepted, "善行") {
+		t.Fatalf("形容词范围只应包含形容词释义: %v", adj.Accepted)
+	}
+
+	// 用一个包含 bad、good 两个单词的复习组验证：
+	// good 选择“名词 + 形容词”时，连续回答两个词性问题，但组内仍然只有 2 个单词。
+	if err := a.SaveWordForm(WordForm{Word: "bad", Translation: "a. 坏的, 不好的"}); err != nil {
+		t.Fatal(err)
+	}
+	due := time.Now().Add(-time.Second).Truncate(time.Second)
+	setCardDue(t, a.store, "bad", due)
+	setCardDue(t, a.store, "good", due)
+	if !a.triggerQuiz() || a.session == nil {
+		t.Fatal("应触发 bad、good 的复习组")
+	}
+	if len(a.session.cards) != 2 {
+		t.Fatalf("组内应只有 bad、good 两个单词: %+v", a.session.cards)
+	}
+	if res := a.SubmitAnswer("坏的"); !res.Correct {
+		t.Fatalf("bad 应判对: %+v", res)
+	}
+	if !a.NextQuizWord() {
+		t.Fatal("bad 答完后应进入 good")
+	}
+	if card := a.currentCard(); card == nil || card.Word != "good" || a.session.index != 1 || len(a.session.cards) != 2 {
+		t.Fatalf("应进入组内第 2 个单词 good，总单词数仍为 2: %+v", a.session)
+	}
+
+	// 让 good 本次依次考察两个词性：先名词，再形容词。
+	a.mu.Lock()
+	a.session.prompts = append([]quizScope{}, both...)
+	a.session.promptIndex = 0
+	a.session.answered = false
+	a.mu.Unlock()
+	if a.SubmitAnswer("好的").Correct {
+		t.Fatal("先考名词时，不应接受形容词释义")
+	}
+	if !a.NextQuizWord() {
+		t.Fatal("答完 good 的名词问题后应继续问同一个单词的形容词问题")
+	}
+	if card := a.currentCard(); card == nil || card.Word != "good" || a.session.index != 1 || len(a.session.cards) != 2 {
+		t.Fatalf("问 good 的第二个词性时，组内单词进度不应增加: %+v", a.session)
+	}
+	a.mu.Lock()
+	prompt := a.currentPromptLocked()
+	promptLabel := ""
+	promptIndex, promptTotal := 0, 0
+	if prompt != nil {
+		promptLabel = prompt.Label
+		promptIndex = a.session.promptIndex + 1
+		promptTotal = len(a.session.prompts)
+	}
+	a.mu.Unlock()
+	if promptLabel != "形容词" || promptIndex != 2 || promptTotal != 2 {
+		t.Fatalf("第二个问题应为形容词（词性问题 2/2）: %q %d/%d", promptLabel, promptIndex, promptTotal)
+	}
+	if res := a.SubmitAnswer("好的"); !res.Correct {
+		t.Fatalf("good 的形容词问题应判对: %+v", res)
+	}
+	if a.NextQuizWord() {
+		t.Fatal("good 的两个词性问题答完后，这一组应结束")
+	}
+	if a.session != nil {
+		t.Fatal("结束后的 session 应清空")
+	}
+}
+
+func containsString(list []string, want string) bool {
+	for _, item := range list {
+		if item == want {
+			return true
+		}
+	}
+	return false
 }
 
 func TestStartReviewFallsBackToUpcomingGroup(t *testing.T) {
@@ -382,6 +609,36 @@ func TestReviewOverviewAndWordMastery(t *testing.T) {
 	}
 	if overview.GroupWindowMinutes != 10 || overview.GroupLimit != 10 {
 		t.Fatalf("分组参数不符合预期: window=%d limit=%d", overview.GroupWindowMinutes, overview.GroupLimit)
+	}
+}
+
+func TestReviewOverviewCountsNextReviewGroup(t *testing.T) {
+	a, _ := newTestApp(t)
+	for _, word := range []string{"a", "b", "c"} {
+		addTestWord(t, a, word, word+"的释义")
+	}
+	now := time.Now().Truncate(time.Second)
+	setCardDue(t, a.store, "a", now.Add(-2*time.Minute))
+	setCardDue(t, a.store, "b", now.Add(-1*time.Minute))
+	setCardDue(t, a.store, "c", now.Add(30*time.Minute))
+	overview, err := a.GetReviewOverview()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if overview.DueWords != 2 || overview.NextReviewAt != now.Add(-2*time.Minute).Unix() {
+		t.Fatalf("待复习数量应是下一组的两词，而不是全部逾期/未来单词: %+v", overview)
+	}
+
+	// 没有到期词时，预览下一组即将到期的单词数。
+	setCardDue(t, a.store, "a", now.Add(time.Hour))
+	setCardDue(t, a.store, "b", now.Add(time.Hour+5*time.Minute))
+	setCardDue(t, a.store, "c", now.Add(3*time.Hour))
+	overview, err = a.GetReviewOverview()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if overview.DueWords != 2 || overview.NextReviewAt != now.Add(time.Hour).Unix() {
+		t.Fatalf("没有到期词时应显示下一组的时间和数量: %+v", overview)
 	}
 }
 

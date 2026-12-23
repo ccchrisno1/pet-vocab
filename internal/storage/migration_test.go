@@ -133,3 +133,48 @@ func TestOpenMigratesLegacySM2Cards(t *testing.T) {
 		t.Fatalf("未复习过的旧卡应安排在约 20 分钟后: %+v (wait=%v)", fresh, wait)
 	}
 }
+
+func TestOpenMigratesDictionaryPhonetic(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "test.db")
+	st, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.db.Exec(`DROP TABLE dictionary`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.db.Exec(`CREATE TABLE dictionary (
+		word TEXT PRIMARY KEY, accepted TEXT NOT NULL, pos TEXT NOT NULL, detail TEXT NOT NULL)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.db.Exec(
+		`INSERT INTO dictionary(word, accepted, pos, detail) VALUES(?,?,?,?)`,
+		"legacy", "旧释义", "n.",
+		"音标：/legəsi/\n词性：n.\n中文释义：\nn. 旧释义，遗产\na. 旧的\n英文释义：\nn. old meaning\n词形变化：复数：legacies\n考试标签：中考 / 高考"); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	st, err = Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if ok, err := st.tableHasColumn("dictionary", "phonetic"); err != nil || !ok {
+		t.Fatalf("迁移后 dictionary 应包含 phonetic 字段: ok=%v err=%v", ok, err)
+	}
+	got, err := st.GetWord("legacy")
+	if err != nil || got == nil {
+		t.Fatalf("迁移后读取单词失败: %+v err=%v", got, err)
+	}
+	if got.Phonetic != "legəsi" {
+		t.Fatalf("应从旧详情中恢复音标，得到 %q", got.Phonetic)
+	}
+	if got.Translation != "n. 旧释义，遗产\na. 旧的" || got.Definition != "n. old meaning" {
+		t.Fatalf("应从旧详情中恢复翻译和英文释义: %+v", got)
+	}
+	if got.Forms != "复数：legacies" || got.Tags != "中考 / 高考" {
+		t.Fatalf("应从旧详情中恢复词形变化和考试标签: %+v", got)
+	}
+}

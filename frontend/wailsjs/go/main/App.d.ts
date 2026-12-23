@@ -4,7 +4,7 @@ import {main} from '../models';
 import {storage} from '../models';
 import {scoring} from '../models';
 
-export function AddWord(arg1:string,arg2:string,arg3:string,arg4:string):Promise<void>;
+export function AddWord(arg1:string):Promise<void>;
 
 export function DeleteWord(arg1:string):Promise<void>;
 
@@ -15,6 +15,8 @@ export function GetWordDetail(arg1:string):Promise<string>;
 export function ImportWords(arg1:string):Promise<number>;
 
 export function ListWordsPage(arg1:string,arg2:string,arg3:number,arg4:number):Promise<storage.WordPage>;
+
+export function LookupWord(arg1:string):Promise<storage.WordEntry>;
 
 export function NextQuizWord():Promise<boolean>;
 
@@ -29,6 +31,10 @@ export function QuizDismissed():Promise<void>;
 export function RequestQuiz():Promise<void>;
 
 export function ResetWordsForRelearning(arg1:Array<string>):Promise<number>;
+
+export function SaveWord(arg1:string,arg2:string,arg3:string,arg4:string,arg5:string,arg6:string):Promise<void>;
+
+export function SaveWordForm(arg1:main.WordForm):Promise<void>;
 
 export function SetClickThrough(arg1:boolean):Promise<void>;
 

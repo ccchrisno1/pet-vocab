@@ -76,7 +76,7 @@ func (s *Store) ListWordsPage(search, masteryFilter string, page, pageSize int) 
 
 	queryArgs := append(append([]interface{}{}, args...), pageSize, offset)
 	rows, err := s.db.Query(
-		`SELECT d.word, d.accepted, d.pos, d.detail,
+		`SELECT d.word, d.phonetic, d.accepted, d.pos, d.detail, d.translation, d.definition, d.forms, d.tags,
 		        COALESCE(c.due_at, 0), COALESCE(c.mastery, 0), COALESCE(c.stage, 0)
 		   FROM dictionary d
 		   LEFT JOIN cards c ON c.word = d.word
@@ -92,7 +92,9 @@ func (s *Store) ListWordsPage(search, masteryFilter string, page, pageSize int) 
 	for rows.Next() {
 		var item WordItem
 		var accepted string
-		if err := rows.Scan(&item.Word, &accepted, &item.Pos, &item.Detail, &item.DueAt, &item.Mastery, &item.Stage); err != nil {
+		if err := rows.Scan(&item.Word, &item.Phonetic, &accepted, &item.Pos, &item.Detail,
+			&item.Translation, &item.Definition, &item.Forms, &item.Tags,
+			&item.DueAt, &item.Mastery, &item.Stage); err != nil {
 			return WordPage{}, err
 		}
 		item.Accepted = splitAccepted(accepted)

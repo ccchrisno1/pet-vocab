@@ -15,7 +15,9 @@ const overviewMastered  = document.getElementById('overviewMastered');
 const overviewDue       = document.getElementById('overviewDue');
 const nextReviewAt      = document.getElementById('nextReviewAt');
 const reviewPetName     = document.getElementById('reviewPetName');
-const groupNote         = document.getElementById('groupNote');
+const reviewTimeHelp    = document.getElementById('reviewTimeHelp');
+const reviewTimeTip     = document.getElementById('reviewTimeTip');
+const btnGoAbout        = document.getElementById('btnGoAbout');
 
 const wordSearch        = document.getElementById('wordSearch');
 const masteryFilter     = document.getElementById('masteryFilter');
@@ -33,9 +35,10 @@ const btnNextPage       = document.getElementById('btnNextPage');
 const wordModal         = document.getElementById('wordModal');
 const wordModalTitle    = document.getElementById('wordModalTitle');
 const newWord           = document.getElementById('newWord');
-const newPos            = document.getElementById('newPos');
-const newAccepted       = document.getElementById('newAccepted');
-const newDetail         = document.getElementById('newDetail');
+const wordLookupStatus  = document.getElementById('wordLookupStatus');
+const wordPhoneticArea  = document.getElementById('wordPhoneticArea');
+const wordDict          = document.getElementById('wordDict');
+const wordTabs          = document.querySelectorAll('.word-tab');
 const btnAddWord        = document.getElementById('btnAddWord');
 
 const relearnModal      = document.getElementById('relearnModal');
@@ -54,6 +57,11 @@ let selectedWords = new Set();
 let editingWord = null;
 let pendingRelearnWords = [];
 let searchTimer = null;
+let dictState = { phonetic: '', translation: '', definition: '', forms: '', tags: '' };
+let activeDictTab = 'translation';
+let editingDictField = null;
+let lookupSeq = 0;
+let lookupTimer = null;
 
 // ===== 通用工具 =====
 function errorText(err) {
@@ -125,9 +133,18 @@ function formatNextReview(nextReviewAt) {
 }
 
 // ===== 复习计划总览 =====
-function actionButton(text, className, handler) {
-  const btn = makeEl('button', className, text);
+const ROW_ACTION_ICONS = {
+  detail: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12s3.5-6.5 9.5-6.5S21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z"/><circle cx="12" cy="12" r="3"/></svg>',
+  relearn: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 6.1"/><path d="M20 4v7h-7"/></svg>',
+  delete: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M6 7l1 12h10l1-12"/><path d="M9 7V4h6v3"/></svg>',
+};
+
+function iconActionButton(tip, className, svg, handler) {
+  const btn = makeEl('button', 'row-icon-btn ' + className);
   btn.type = 'button';
+  btn.dataset.tip = tip;
+  btn.setAttribute('aria-label', tip);
+  btn.innerHTML = svg;
   btn.addEventListener('click', handler);
   return btn;
 }
@@ -162,9 +179,6 @@ function renderReviewOverview(overview) {
   nextReviewAt.textContent = formatNextReview(overview && overview.nextReviewAt);
   reviewPetName.textContent = (overview && overview.petName) || 'Haru';
   wordCount.textContent = String(total);
-  const windowMinutes = Number(overview && overview.groupWindowMinutes) || 10;
-  const groupLimit = Number(overview && overview.groupLimit) || 10;
-  groupNote.textContent = `下次复习时间相差不超过 ${windowMinutes} 分钟的单词会自动编成一组（每组最多 ${groupLimit} 个）；到期的单词会按时间先后继续分组复习。`;
 }
 
 async function refreshReviewOverview() {
@@ -172,6 +186,44 @@ async function refreshReviewOverview() {
   const overview = await backend.GetReviewOverview();
   renderReviewOverview(overview);
 }
+
+let reviewTipTimer = null;
+
+function showReviewTimeTip() {
+  clearTimeout(reviewTipTimer);
+  reviewTimeTip.classList.add('is-visible');
+  reviewTimeHelp.setAttribute('aria-expanded', 'true');
+}
+
+function hideReviewTimeTipSoon() {
+  clearTimeout(reviewTipTimer);
+  reviewTipTimer = setTimeout(() => {
+    reviewTimeTip.classList.remove('is-visible');
+    reviewTimeHelp.setAttribute('aria-expanded', 'false');
+  }, 160);
+}
+
+reviewTimeHelp.addEventListener('mouseenter', showReviewTimeTip);
+reviewTimeHelp.addEventListener('mouseleave', hideReviewTimeTipSoon);
+reviewTimeHelp.addEventListener('focus', showReviewTimeTip);
+reviewTimeHelp.addEventListener('blur', hideReviewTimeTipSoon);
+reviewTimeTip.addEventListener('mouseenter', showReviewTimeTip);
+reviewTimeTip.addEventListener('mouseleave', hideReviewTimeTipSoon);
+reviewTimeHelp.addEventListener('click', (e) => { e.preventDefault(); showReviewTimeTip(); });
+reviewTimeHelp.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' || e.key === ' ') {
+    e.preventDefault();
+    showReviewTimeTip();
+  }
+});
+btnGoAbout.addEventListener('click', async () => {
+  reviewTimeTip.classList.remove('is-visible');
+  reviewTimeHelp.setAttribute('aria-expanded', 'false');
+  switchTab('about');
+  const body = document.getElementById('settingsBody');
+  if (body) body.scrollTop = 0;
+  await refreshCurrentTab();
+});
 
 // ===== 单词列表（全局，不分词库） =====
 function syncSelectionControls() {
@@ -202,7 +254,7 @@ function renderWords() {
     const tr = document.createElement('tr');
     const isFiltered = wordQuery.trim() !== '' || masteryQuery !== 'all';
     const td = makeEl('td', 'table-empty', isFiltered ? '没有符合条件的单词' : '暂无单词');
-    td.colSpan = 6;
+    td.colSpan = 5;
     tr.appendChild(td);
     wordTableBody.appendChild(tr);
     syncSelectionControls();
@@ -233,9 +285,6 @@ function renderWords() {
     if (item.pos) wordTd.appendChild(makeEl('div', 'cell-pos', item.pos));
     tr.appendChild(wordTd);
 
-    const meanTd = makeEl('td', 'cell-meanings', (item.accepted || []).join(' / ') || '—');
-    tr.appendChild(meanTd);
-
     const mastery = masteryValue(item.mastery);
     const masteryTd = document.createElement('td');
     const masteryWrap = makeEl('div', 'cell-mastery');
@@ -254,9 +303,9 @@ function renderWords() {
 
     const actionTd = document.createElement('td');
     const actions = makeEl('div', 'row-actions');
-    actions.appendChild(actionButton('编辑', 'btn btn--table', () => openWordEdit(item)));
-    actions.appendChild(actionButton('重新学习', 'btn btn--table btn--table-relearn', () => openRelearnModal([item.word])));
-    actions.appendChild(actionButton('删除', 'btn btn--table btn--table-danger', async () => {
+    actions.appendChild(iconActionButton('详情', 'row-icon-btn--detail', ROW_ACTION_ICONS.detail, () => openWordEdit(item)));
+    actions.appendChild(iconActionButton('重新学习', 'row-icon-btn--relearn', ROW_ACTION_ICONS.relearn, () => openRelearnModal([item.word])));
+    actions.appendChild(iconActionButton('删除', 'row-icon-btn--delete', ROW_ACTION_ICONS.delete, async () => {
       if (!window.confirm(`确定删除单词 "${item.word}" 吗？\n它的释义、掌握程度和复习进度也会一并删除。`)) return;
       try {
         await backend.DeleteWord(item.word);
@@ -385,45 +434,266 @@ btnConfirmRelearn.addEventListener('click', async () => {
   }
 });
 
-// ===== 添加 / 编辑 / 删除单词 =====
+// ===== 添加 / 编辑单词（词典布局） =====
+function emptyDictState() {
+  return { phonetic: '', translation: '', definition: '', forms: '', tags: '' };
+}
+
+function setLookupStatus(text, kind = '') {
+  wordLookupStatus.textContent = text || '';
+  wordLookupStatus.className = 'word-lookup__status' + (kind ? ' word-lookup__status--' + kind : '');
+}
+
+function setActiveDictTab(tab) {
+  activeDictTab = tab === 'definition' ? 'definition' : 'translation';
+  wordTabs.forEach((btn) => {
+    const active = btn.dataset.dictTab === activeDictTab;
+    btn.classList.toggle('is-active', active);
+    btn.setAttribute('aria-selected', active ? 'true' : 'false');
+  });
+}
+
+function dictPencilButton(fieldKey, label) {
+  const isEditing = editingDictField === fieldKey;
+  const pencil = makeEl('button', 'dict-pencil', isEditing ? '✓' : '✎');
+  pencil.type = 'button';
+  pencil.title = isEditing ? `完成编辑${label}` : `编辑${label}`;
+  pencil.setAttribute('aria-label', pencil.title);
+  pencil.addEventListener('click', () => {
+    editingDictField = isEditing ? null : fieldKey;
+    renderWordDict(editingDictField);
+  });
+  return pencil;
+}
+
+function speakWord() {
+  const word = newWord.value.trim();
+  if (!word) { showSettingsToast('请先输入英文单词', 'error'); return; }
+  if (!('speechSynthesis' in window) || typeof SpeechSynthesisUtterance === 'undefined') {
+    showSettingsToast('当前环境不支持系统朗读', 'error');
+    return;
+  }
+  try {
+    window.speechSynthesis.cancel();
+    const utterance = new SpeechSynthesisUtterance(word);
+    utterance.lang = 'en-US';
+    utterance.rate = 0.9;
+    window.speechSynthesis.speak(utterance);
+  } catch (err) {
+    console.warn('朗读单词失败', err);
+    showSettingsToast('朗读失败：' + errorText(err), 'error');
+  }
+}
+
+function renderWordPhonetic() {
+  wordPhoneticArea.replaceChildren();
+  const text = dictState.phonetic.trim() ? `/${dictState.phonetic.replace(/^\/+|\/+$/g, '')}/` : '—';
+  wordPhoneticArea.appendChild(makeEl('span', 'word-phonetic-text', text));
+  const speak = makeEl('button', 'word-speak-btn', '🔊');
+  speak.type = 'button';
+  speak.title = '朗读单词';
+  speak.setAttribute('aria-label', '朗读单词');
+  speak.addEventListener('click', speakWord);
+  wordPhoneticArea.appendChild(speak);
+}
+
+function renderWordDict(focusField) {
+  renderWordPhonetic();
+  wordDict.replaceChildren();
+
+  // 释义 / 英文释义 tab 内容
+  const panel = makeEl('div', 'word-def-panel');
+  const panelContent = makeEl('div', 'word-def-panel__content');
+  const activeKey = activeDictTab;
+  const tabEditing = editingDictField === activeKey;
+  if (tabEditing) {
+    const editor = document.createElement('textarea');
+    editor.className = 'dict-editor word-def-editor';
+    editor.rows = activeKey === 'translation' ? 5 : 4;
+    editor.value = dictState[activeKey] || '';
+    editor.placeholder = activeKey === 'translation' ? '每行一个词性及释义，例如：\nn. 善行, 好处\na. 好的, 优良的' : '每行一条英文释义';
+    editor.addEventListener('input', () => { dictState[activeKey] = editor.value; });
+    editor.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); editingDictField = null; renderWordDict(); }
+    });
+    panelContent.appendChild(editor);
+  } else {
+    const text = (dictState[activeKey] || '').trim();
+    if (text) {
+      panelContent.appendChild(makeEl('pre', 'word-def-text', text));
+    } else {
+      panelContent.appendChild(makeEl('span', 'dict-placeholder', activeKey === 'translation' ? '暂无释义，点击右侧铅笔填写' : '暂无英文释义，点击右侧铅笔填写'));
+    }
+  }
+  panel.appendChild(panelContent);
+  panel.appendChild(dictPencilButton(activeKey, activeKey === 'translation' ? '释义' : '英文释义'));
+  wordDict.appendChild(panel);
+
+  // 词形变化（最高级、比较级、复数等）
+  wordDict.appendChild(makeEl('div', 'word-section__title', '词形变化'));
+  const formsRow = makeEl('div', 'word-inline-section');
+  if (editingDictField === 'forms') {
+    const editor = document.createElement('input');
+    editor.type = 'text';
+    editor.className = 'dict-editor';
+    editor.value = dictState.forms || '';
+    editor.placeholder = '例如：最高级：best；比较级：better';
+    editor.addEventListener('input', () => { dictState.forms = editor.value; });
+    editor.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); editingDictField = null; renderWordDict(); } });
+    formsRow.appendChild(editor);
+  } else if ((dictState.forms || '').trim()) {
+    formsRow.appendChild(makeEl('div', 'word-forms-text', dictState.forms.trim()));
+  } else {
+    formsRow.appendChild(makeEl('span', 'dict-placeholder', '暂无词形变化，点击右侧铅笔填写'));
+  }
+  formsRow.appendChild(dictPencilButton('forms', '词形变化'));
+  wordDict.appendChild(formsRow);
+
+  // 标签（中考、高考、雅思等）
+  wordDict.appendChild(makeEl('div', 'word-section__title', '标签'));
+  const tagsRow = makeEl('div', 'word-inline-section');
+  if (editingDictField === 'tags') {
+    const editor = document.createElement('input');
+    editor.type = 'text';
+    editor.className = 'dict-editor';
+    editor.value = dictState.tags || '';
+    editor.placeholder = '例如：中考 / 高考 / 雅思';
+    editor.addEventListener('input', () => { dictState.tags = editor.value; });
+    editor.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); editingDictField = null; renderWordDict(); } });
+    tagsRow.appendChild(editor);
+  } else {
+    const tags = (dictState.tags || '').split(/\s*[\/,，]\s*/).map((s) => s.trim()).filter(Boolean);
+    if (tags.length) {
+      const wrap = makeEl('div', 'word-tags');
+      for (const tag of tags) wrap.appendChild(makeEl('span', 'word-tag', tag));
+      tagsRow.appendChild(wrap);
+    } else {
+      tagsRow.appendChild(makeEl('span', 'dict-placeholder', '暂无标签，点击右侧铅笔填写'));
+    }
+  }
+  tagsRow.appendChild(dictPencilButton('tags', '标签'));
+  wordDict.appendChild(tagsRow);
+
+  if (focusField && focusField !== 'phonetic') {
+    const editor = wordDict.querySelector('.dict-editor');
+    if (editor) { editor.focus(); if (editor.tagName === 'INPUT') editor.select(); }
+  }
+}
+
+wordTabs.forEach((tab) => {
+  tab.addEventListener('click', () => {
+    setActiveDictTab(tab.dataset.dictTab);
+    editingDictField = null;
+    renderWordDict();
+  });
+});
+
+function cancelWordLookup() {
+  clearTimeout(lookupTimer);
+  lookupTimer = null;
+  lookupSeq++;
+}
+
+newWord.addEventListener('input', () => {
+  if (editingWord !== null) return;
+  clearTimeout(lookupTimer);
+  const query = newWord.value.trim();
+  const seq = ++lookupSeq;
+  if (!query) {
+    dictState = emptyDictState();
+    editingDictField = null;
+    setLookupStatus('输入英文单词后，会自动从本地 ECDICT 词库匹配词典内容。');
+    renderWordDict();
+    return;
+  }
+  setLookupStatus('正在本地 ECDICT 词库中查找…');
+  lookupTimer = setTimeout(async () => {
+    if (seq !== lookupSeq || editingWord !== null) return;
+    try {
+      const entry = await backend.LookupWord(query);
+      if (seq !== lookupSeq || editingWord !== null) return;
+      if (entry && entry.word) {
+        dictState = {
+          phonetic: entry.phonetic || '',
+          translation: entry.translation || '',
+          definition: entry.definition || '',
+          forms: entry.forms || '',
+          tags: entry.tags || '',
+        };
+        editingDictField = null;
+        setLookupStatus(`已匹配本地 ECDICT 词条：${entry.word}。点击字段右侧铅笔可修改任意内容。`, 'ok');
+      } else {
+        dictState = emptyDictState();
+        editingDictField = null;
+        setLookupStatus('本地 ECDICT 未收录这个单词，可点击铅笔手动填写。', 'warn');
+      }
+      renderWordDict();
+    } catch (err) {
+      if (seq === lookupSeq) {
+        setLookupStatus('查询本地 ECDICT 失败：' + errorText(err), 'error');
+      }
+    }
+  }, 350);
+});
+
 btnAddWordOpen.addEventListener('click', () => {
   editingWord = null;
+  cancelWordLookup();
+  dictState = emptyDictState();
+  editingDictField = null;
+  setActiveDictTab('translation');
   wordModalTitle.textContent = '添加单词';
   btnAddWord.textContent = '添加';
   newWord.value = '';
-  newPos.value = '';
-  newAccepted.value = '';
-  newDetail.value = '';
+  setLookupStatus('输入英文单词后，会自动从本地 ECDICT 词库匹配词典内容。');
+  renderWordDict();
   openModal(wordModal);
   setTimeout(() => newWord.focus(), 30);
 });
 
 function openWordEdit(item) {
   editingWord = item.word;
+  cancelWordLookup();
+  dictState = {
+    phonetic: item.phonetic || '',
+    translation: item.translation || '',
+    definition: item.definition || '',
+    forms: item.forms || '',
+    tags: item.tags || '',
+  };
+  editingDictField = null;
+  setActiveDictTab('translation');
   wordModalTitle.textContent = '编辑单词';
   btnAddWord.textContent = '保存';
   newWord.value = item.word;
-  newPos.value = item.pos || '';
-  newAccepted.value = (item.accepted || []).join(' / ');
-  newDetail.value = item.detail || '';
+  setLookupStatus('编辑已有单词：点击字段右侧的铅笔即可修改。');
+  renderWordDict();
   openModal(wordModal);
   setTimeout(() => { newWord.focus(); newWord.select(); }, 30);
 }
 
-async function addWordFromForm() {
+async function saveWordFromForm() {
   if (!backend) return;
   const word = newWord.value.trim();
-  const accepted = newAccepted.value.trim();
-  if (!word) { newWord.focus(); showSettingsToast('请输入单词', 'error'); return; }
-  if (!accepted) { newAccepted.focus(); showSettingsToast('请输入至少一个可接受释义', 'error'); return; }
   const originalWord = editingWord;
+  if (!word) { newWord.focus(); showSettingsToast('请输入英文单词', 'error'); return; }
+  if (!(dictState.translation || '').trim()) {
+    showSettingsToast('请点击“释义”右侧的铅笔填写中文释义', 'error');
+    return;
+  }
+  btnAddWord.disabled = true;
   try {
-    if (originalWord !== null) {
-      await backend.UpdateWord(originalWord, word, accepted, newPos.value.trim(), newDetail.value.trim());
-      editingWord = null;
-    } else {
-      await backend.AddWord(word, accepted, newPos.value.trim(), newDetail.value.trim());
-    }
+    await backend.SaveWordForm({
+      originalWord: originalWord === null ? '' : originalWord,
+      word,
+      phonetic: (dictState.phonetic || '').trim(),
+      translation: dictState.translation,
+      definition: dictState.definition,
+      forms: (dictState.forms || '').trim(),
+      tags: (dictState.tags || '').trim(),
+    });
+    cancelWordLookup();
+    editingWord = null;
     closeAllModals();
     selectedWords.clear();
     await refreshWordListSafely();
@@ -432,17 +702,17 @@ async function addWordFromForm() {
   } catch (err) {
     console.warn('保存单词失败', err);
     showSettingsToast((originalWord !== null ? '保存失败：' : '添加失败：') + errorText(err), 'error');
+  } finally {
+    btnAddWord.disabled = false;
   }
 }
 
-btnAddWord.addEventListener('click', addWordFromForm);
-[newWord, newAccepted, newPos].forEach((input) => {
-  input.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) {
-      e.preventDefault();
-      addWordFromForm();
-    }
-  });
+btnAddWord.addEventListener('click', saveWordFromForm);
+newWord.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) {
+    e.preventDefault();
+    saveWordFromForm();
+  }
 });
 
 // 关闭模态框：右上角 ×、取消按钮、点击遮罩、Esc

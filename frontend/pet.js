@@ -13,6 +13,7 @@ const quizCard    = document.getElementById('quizCard');
 const quizWord    = document.getElementById('quizWord');
 const quizPos     = document.getElementById('quizPos');
 const quizProgress= document.getElementById('quizProgress');
+const quizScope   = document.getElementById('quizScope');
 const answerInput = document.getElementById('answerInput');
 const btnSubmit   = document.getElementById('btnSubmit');
 const btnSkip     = document.getElementById('btnSkip');
@@ -150,18 +151,26 @@ EventsOn && EventsOn('quiz:show', (payload) => {
   currentWord = payload.word;
   groupIndex = Number(payload.index) || 1;
   groupTotal = Number(payload.total) || 1;
+  const promptIndex = Number(payload.promptIndex) || 1;
+  const promptTotal = Number(payload.promptTotal) || 1;
   lastResult = null;
   answerLocked = false;
   imeComposing = false;
+  const scope = payload.scope ? String(payload.scope) : '';
 
   // 宠物兴奋跳出来
   setPetState('excited');
-  showSpeech(groupTotal > 1 ? `一组 ${groupTotal} 个单词，第 ${groupIndex} 个~` : '考你一个词~');
+  showSpeech(scope ? `请说出它的${scope}含义~` : (groupTotal > 1 ? `一组 ${groupTotal} 个单词，第 ${groupIndex} 个~` : '考你一个词~'));
   // 填卡并展示
   quizWord.textContent = payload.word;
   quizPos.textContent  = payload.pos || '';
   quizProgress.textContent = groupTotal > 1 ? `第 ${groupIndex} / ${groupTotal} 个` : '';
   quizProgress.classList.toggle('hidden', groupTotal <= 1);
+  quizScope.textContent = scope
+    ? `只考：${scope}${promptTotal > 1 ? `（词性 ${promptIndex}/${promptTotal}）` : ''}`
+    : '';
+  quizScope.classList.toggle('hidden', !scope);
+  answerInput.placeholder = scope ? `输入${scope}含义，回车提交` : '输入中文意思，回车提交';
   quizCard.classList.remove('hidden');
   // 弹卡期间必须可交互 → 关闭穿透
   syncInteraction();

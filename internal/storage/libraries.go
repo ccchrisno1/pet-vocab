@@ -274,7 +274,7 @@ func (s *Store) UpdateWordInLibrary(libraryID int64, oldWord string, entry WordE
 // ListWordsByLibrary 返回指定词库里的单词（附带到期时间），按字母序排列。
 func (s *Store) ListWordsByLibrary(libraryID int64) ([]WordItem, error) {
 	rows, err := s.db.Query(
-		`SELECT d.word, d.accepted, d.pos, d.detail,
+		`SELECT d.word, d.phonetic, d.accepted, d.pos, d.detail, d.translation, d.definition, d.forms, d.tags,
 		        COALESCE(c.due_at, 0), COALESCE(c.mastery, 0), COALESCE(c.stage, 0)
 		   FROM library_words lw
 		   JOIN dictionary d ON d.word = lw.word
@@ -290,7 +290,9 @@ func (s *Store) ListWordsByLibrary(libraryID int64) ([]WordItem, error) {
 	for rows.Next() {
 		item := WordItem{}
 		var accepted string
-		if err := rows.Scan(&item.Word, &accepted, &item.Pos, &item.Detail, &item.DueAt, &item.Mastery, &item.Stage); err != nil {
+		if err := rows.Scan(&item.Word, &item.Phonetic, &accepted, &item.Pos, &item.Detail,
+			&item.Translation, &item.Definition, &item.Forms, &item.Tags,
+			&item.DueAt, &item.Mastery, &item.Stage); err != nil {
 			return nil, err
 		}
 		item.Accepted = splitAccepted(accepted)
