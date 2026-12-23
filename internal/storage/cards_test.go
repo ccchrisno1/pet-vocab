@@ -7,13 +7,10 @@ import (
 	"time"
 )
 
-func addTestCard(t *testing.T, st *Store, libID int64, word string, due time.Time) {
+func addTestCard(t *testing.T, st *Store, word string, due time.Time) {
 	t.Helper()
 	if err := st.UpsertWord(WordEntry{Word: word, Accepted: []string{word + "的释义"}}); err != nil {
 		t.Fatalf("写入 %s 失败: %v", word, err)
-	}
-	if err := st.AddWordToLibrary(libID, word); err != nil {
-		t.Fatalf("加入词库失败: %v", err)
 	}
 	card, err := st.GetCard(word)
 	if err != nil || card == nil {
@@ -31,15 +28,11 @@ func TestNextDueReviewGroupAllowsApproximateDueTimes(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	libID, err := st.CreateLibrary("测试词库", false, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
 	now := time.Now()
-	addTestCard(t, st, libID, "a", now.Add(-2*time.Minute))
-	addTestCard(t, st, libID, "b", now.Add(-1*time.Minute))
-	addTestCard(t, st, libID, "c", now.Add(5*time.Minute)) // 还没到期，但和最早到期的 a 大致匹配
-	addTestCard(t, st, libID, "d", now.Add(30*time.Minute))
+	addTestCard(t, st, "a", now.Add(-2*time.Minute))
+	addTestCard(t, st, "b", now.Add(-1*time.Minute))
+	addTestCard(t, st, "c", now.Add(5*time.Minute)) // 还没到期，但和最早到期的 a 大致匹配
+	addTestCard(t, st, "d", now.Add(30*time.Minute))
 
 	group, err := st.NextDueReviewGroup(now, 10*time.Minute, 10)
 	if err != nil {
@@ -65,14 +58,10 @@ func TestNextUpcomingReviewGroup(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	libID, err := st.CreateLibrary("测试词库", false, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
 	now := time.Now()
-	addTestCard(t, st, libID, "a", now.Add(time.Hour))
-	addTestCard(t, st, libID, "b", now.Add(time.Hour+5*time.Minute))
-	addTestCard(t, st, libID, "c", now.Add(3*time.Hour))
+	addTestCard(t, st, "a", now.Add(time.Hour))
+	addTestCard(t, st, "b", now.Add(time.Hour+5*time.Minute))
+	addTestCard(t, st, "c", now.Add(3*time.Hour))
 
 	group, err := st.NextUpcomingReviewGroup(10*time.Minute, 10)
 	if err != nil {
@@ -93,22 +82,21 @@ func TestGetCardStats(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	libID, _ := st.CreateLibrary("测试词库", false, 0)
 	now := time.Now()
-	addTestCard(t, st, libID, "a", now.Add(-time.Minute))
-	addTestCard(t, st, libID, "b", now.Add(time.Hour))
+	addTestCard(t, st, "a", now.Add(-time.Minute))
+	addTestCard(t, st, "b", now.Add(time.Hour))
 	card, _ := st.GetCard("a")
-	card.Mastery = 40
+	card.Mastery = 100
 	_ = st.SaveCard(card)
 	card, _ = st.GetCard("b")
 	card.Mastery = 80
 	_ = st.SaveCard(card)
 
-	stats, err := st.GetCardStats(now)
+	stats, err := st.GetCardStats()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if stats.TotalWords != 2 || stats.DueWords != 1 || stats.AverageMastery != 60 {
+	if stats.TotalWords != 2 || stats.MasteredWords != 1 {
 		t.Fatalf("统计不符合预期: %+v", stats)
 	}
 }

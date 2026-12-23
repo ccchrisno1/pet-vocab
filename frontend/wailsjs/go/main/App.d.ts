@@ -4,8 +4,6 @@ import {main} from '../models';
 import {storage} from '../models';
 import {scoring} from '../models';
 
-export function AddWord(arg1:string):Promise<void>;
-
 export function DeleteWord(arg1:string):Promise<void>;
 
 export function GetReviewOverview():Promise<main.ReviewOverview>;
@@ -28,11 +26,7 @@ export function QuitApp():Promise<void>;
 
 export function QuizDismissed():Promise<void>;
 
-export function RequestQuiz():Promise<void>;
-
 export function ResetWordsForRelearning(arg1:Array<string>):Promise<number>;
-
-export function SaveWord(arg1:string,arg2:string,arg3:string,arg4:string,arg5:string,arg6:string):Promise<void>;
 
 export function SaveWordForm(arg1:main.WordForm):Promise<void>;
 
@@ -45,5 +39,3 @@ export function StartReview():Promise<boolean>;
 export function SubmitAnswer(arg1:string):Promise<scoring.Result>;
 
 export function UpdatePetRect(arg1:number,arg2:number,arg3:number,arg4:number):Promise<void>;
-
-export function UpdateWord(arg1:string,arg2:string,arg3:string,arg4:string,arg5:string):Promise<void>;

@@ -14,32 +14,26 @@ func TestOpenRemovesDefaultLibrariesAndOrphanWords(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defaultID, err := st.CreateLibrary("日常高频词", true, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	myID, err := st.CreateLibrary("我的词库", false, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, libID := range []int64{defaultID, myID} {
-		if err := st.UpsertWord(WordEntry{Word: "shared", Accepted: []string{"共享"}}); err != nil {
-			t.Fatal(err)
-		}
-		if err := st.AddWordToLibrary(libID, "shared"); err != nil {
+	for _, word := range []string{"shared", "default-only", "mine-only"} {
+		if err := st.UpsertWord(WordEntry{Word: word, Accepted: []string{word + "的释义"}}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := st.UpsertWord(WordEntry{Word: "default-only", Accepted: []string{"默认词库专用"}}); err != nil {
+	// 模拟旧版本数据库里遗留的词库表和默认词库数据。
+	if _, err := st.db.Exec(`CREATE TABLE libraries (
+		id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE,
+		is_default INTEGER NOT NULL DEFAULT 0, sort_order INTEGER NOT NULL DEFAULT 0)`); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.AddWordToLibrary(defaultID, "default-only"); err != nil {
+	if _, err := st.db.Exec(`CREATE TABLE library_words (
+		library_id INTEGER NOT NULL, word TEXT NOT NULL, PRIMARY KEY (library_id, word))`); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.UpsertWord(WordEntry{Word: "mine-only", Accepted: []string{"我的词库专用"}}); err != nil {
+	if _, err := st.db.Exec(`INSERT INTO libraries(id,name,is_default) VALUES(1,'日常高频词',1),(2,'我的词库',0)`); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.AddWordToLibrary(myID, "mine-only"); err != nil {
+	if _, err := st.db.Exec(`INSERT INTO library_words(library_id,word) VALUES
+		(1,'shared'),(2,'shared'),(1,'default-only'),(2,'mine-only')`); err != nil {
 		t.Fatal(err)
 	}
 	if err := st.Close(); err != nil {
@@ -51,12 +45,11 @@ func TestOpenRemovesDefaultLibrariesAndOrphanWords(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	libs, err := st.ListLibraries()
-	if err != nil {
-		t.Fatal(err)
+	if exists, err := st.tableExists("libraries"); err != nil || exists {
+		t.Fatalf("旧的词库表应被移除: exists=%v err=%v", exists, err)
 	}
-	if len(libs) != 1 || libs[0].Name != "我的词库" || libs[0].IsDefault {
-		t.Fatalf("默认词库应被删除、我的词库应保留: %+v", libs)
+	if exists, err := st.tableExists("library_words"); err != nil || exists {
+		t.Fatalf("旧的词库单词表应被移除: exists=%v err=%v", exists, err)
 	}
 	if got, _ := st.GetWord("default-only"); got != nil {
 		t.Fatalf("只属于默认词库的单词应被清理: %+v", got)

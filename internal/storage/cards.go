@@ -2,7 +2,6 @@ package storage
 
 import (
 	"database/sql"
-	"math"
 	"time"
 
 	"pet-vocab/internal/ebbinghaus"
@@ -12,13 +11,10 @@ import (
 
 const cardColumns = `word,mastery,stage,due_at,last_review,lapses`
 
-// CardStats 是复习计划页展示的整体进度。
+// CardStats 是复习计划页的总览统计：总词数与已掌握（掌握程度 100%）词数。
 type CardStats struct {
-	TotalWords     int   `json:"totalWords"`
-	DueWords       int   `json:"dueWords"`
-	MasteredWords  int   `json:"masteredWords"`
-	NextReviewAt   int64 `json:"nextReviewAt"`
-	AverageMastery int   `json:"averageMastery"`
+	TotalWords    int `json:"totalWords"`
+	MasteredWords int `json:"masteredWords"`
 }
 
 func (s *Store) hasCard(word string) bool {
@@ -116,23 +112,13 @@ func sliceReviewGroup(cards []*ebbinghaus.Card, cutoff time.Time, limit int) []*
 	return out
 }
 
-// GetCardStats 返回复习总览：总词数、待复习词数、平均掌握程度。
-func (s *Store) GetCardStats(now time.Time) (CardStats, error) {
+// GetCardStats 返回总词数和已掌握词数。
+func (s *Store) GetCardStats() (CardStats, error) {
 	var stats CardStats
-	var avg sql.NullFloat64
 	err := s.db.QueryRow(
 		`SELECT COUNT(*),
-		        COALESCE(SUM(CASE WHEN due_at <= ? THEN 1 ELSE 0 END), 0),
-		        COALESCE(SUM(CASE WHEN mastery >= 100 THEN 1 ELSE 0 END), 0),
-		        COALESCE(MIN(due_at), 0),
-		        AVG(mastery)
-		   FROM cards`, now.Unix()).
-		Scan(&stats.TotalWords, &stats.DueWords, &stats.MasteredWords, &stats.NextReviewAt, &avg)
-	if err != nil {
-		return stats, err
-	}
-	if avg.Valid {
-		stats.AverageMastery = int(math.Round(avg.Float64))
-	}
-	return stats, nil
+		        COALESCE(SUM(CASE WHEN mastery >= 100 THEN 1 ELSE 0 END), 0)
+		   FROM cards`).
+		Scan(&stats.TotalWords, &stats.MasteredWords)
+	return stats, err
 }

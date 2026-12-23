@@ -63,59 +63,6 @@ func (a *App) LookupWord(word string) (storage.WordEntry, error) {
 	}, nil
 }
 
-// AddWord 只接收英文单词，自动从内置 ECDICT 本地词典填充词性、中文释义和详情。
-// 同名词再次添加会更新词典内容，但已有的掌握程度和复习阶段会保留。
-func (a *App) AddWord(word string) error {
-	word = strings.TrimSpace(word)
-	if word == "" {
-		return fmt.Errorf("请输入要添加的英文单词")
-	}
-	entry, err := a.LookupWord(word)
-	if err != nil {
-		return err
-	}
-	if entry.Word == "" {
-		return fmt.Errorf("本地 ECDICT 词库未收录单词：%s", word)
-	}
-	if len(entry.Accepted) == 0 {
-		return fmt.Errorf("本地 ECDICT 词库中没有找到该单词的中文释义：%s", word)
-	}
-	if err := a.store.UpsertWord(entry); err != nil {
-		logging.Warnf("添加单词 %s 失败: %v", entry.Word, err)
-		return err
-	}
-	logging.Infof("已通过本地 ECDICT 自动填充并添加单词: %s（%d 个释义，词性=%q）",
-		entry.Word, len(entry.Accepted), entry.Pos)
-	return nil
-}
-
-// SaveWord 保存单词表单：originalWord 为空表示新增，否则表示编辑/重命名。
-// 音标、词性、释义和详情都可以来自 ECDICT 自动填充，也可以由用户用铅笔手工修改。
-func (a *App) SaveWord(originalWord, word, phonetic, acceptedCSV, pos, detail string) error {
-	originalWord = strings.TrimSpace(originalWord)
-	entry, err := buildWordEntry(word, phonetic, acceptedCSV, pos, detail)
-	if err != nil {
-		return err
-	}
-	if originalWord == "" {
-		if err := a.store.UpsertWord(entry); err != nil {
-			logging.Warnf("添加单词 %s 失败: %v", entry.Word, err)
-			return err
-		}
-		logging.Infof("已保存单词: %s", entry.Word)
-		return nil
-	}
-	if err := a.store.UpdateWord(originalWord, entry); err != nil {
-		logging.Warnf("编辑单词 %s 失败: %v", originalWord, err)
-		return err
-	}
-	if originalWord != entry.Word {
-		a.cancelQuizContainingWord(originalWord)
-	}
-	logging.Infof("已编辑单词: %s -> %s", originalWord, entry.Word)
-	return nil
-}
-
 // WordForm 是设置页词典式单词表单提交的数据。
 type WordForm struct {
 	OriginalWord string `json:"originalWord"`
@@ -159,15 +106,6 @@ func (a *App) SaveWordForm(form WordForm) error {
 	}
 	logging.Infof("已编辑单词: %s -> %s", originalWord, entry.Word)
 	return nil
-}
-
-// UpdateWord 保留旧的编辑 API（不修改音标时使用）；新表单使用 SaveWord。
-func (a *App) UpdateWord(oldWord, newWord, acceptedCSV, pos, detail string) error {
-	phonetic := ""
-	if current, err := a.store.GetWord(strings.TrimSpace(oldWord)); err == nil && current != nil {
-		phonetic = current.Phonetic
-	}
-	return a.SaveWord(oldWord, newWord, phonetic, acceptedCSV, pos, detail)
 }
 
 // ImportWords 从 CSV 批量导入生词。CSV 格式：word,accepted(用/分隔同义词),pos,detail
@@ -252,21 +190,6 @@ func (a *App) ResetWordsForRelearning(words []string) (int, error) {
 		logging.Infof("已将 %d 个单词重置为重新学习", n)
 	}
 	return n, nil
-}
-
-func buildWordEntry(word, phonetic, acceptedCSV, pos, detail string) (storage.WordEntry, error) {
-	word = strings.TrimSpace(word)
-	if word == "" {
-		return storage.WordEntry{}, fmt.Errorf("单词不能为空")
-	}
-	accepted := splitCSV(acceptedCSV)
-	if len(accepted) == 0 {
-		return storage.WordEntry{}, fmt.Errorf("请至少填写一个可接受的中文释义")
-	}
-	return storage.WordEntry{
-		Word: word, Phonetic: strings.Trim(strings.TrimSpace(phonetic), "/"),
-		Accepted: accepted, Pos: strings.TrimSpace(pos), Detail: strings.TrimSpace(detail),
-	}, nil
 }
 
 // GetWordDetail 返回单词的详细说明（答错后"看详情"用）。

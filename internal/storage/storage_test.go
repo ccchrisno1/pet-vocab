@@ -45,22 +45,16 @@ func TestWordLifecycle(t *testing.T) {
 		t.Fatalf("打开数据库失败: %v", err)
 	}
 	defer st.Close()
-	libID, err := st.CreateLibrary("测试词库", false, 0)
-	if err != nil {
-		t.Fatalf("创建词库失败: %v", err)
-	}
-
 	entry := WordEntry{
-		Word:     "resilient",
-		Accepted: []string{"有弹性的", "适应力强的"},
-		Pos:      "adj.",
-		Detail:   "能从困难中快速恢复",
+		Word:        "resilient",
+		Phonetic:    "ri'ziliәnt",
+		Accepted:    []string{"有弹性的", "适应力强的"},
+		Pos:         "adj.",
+		Detail:      "能从困难中快速恢复",
+		Translation: "a. 有弹性的, 适应力强的",
 	}
 	if err := st.UpsertWord(entry); err != nil {
 		t.Fatalf("添加单词失败: %v", err)
-	}
-	if err := st.AddWordToLibrary(libID, entry.Word); err != nil {
-		t.Fatalf("加入词库失败: %v", err)
 	}
 
 	// 新词应有记忆卡：首次复习安排在 20 分钟后，掌握程度从 0 开始。
@@ -76,14 +70,15 @@ func TestWordLifecycle(t *testing.T) {
 		t.Fatalf("新词掌握程度和阶段应为 0: %+v", card)
 	}
 
-	items, err := st.ListWordsByLibrary(libID)
+	page, err := st.ListWordsPage("", "all", 1, 50)
 	if err != nil {
 		t.Fatalf("列出单词失败: %v", err)
 	}
+	items := page.Items
 	if len(items) != 1 || items[0].Word != "resilient" {
-		t.Fatalf("词库列表不符合预期: %+v", items)
+		t.Fatalf("单词列表不符合预期: %+v", items)
 	}
-	if len(items[0].Accepted) != 2 || items[0].DueAt == 0 {
+	if len(items[0].Accepted) != 2 || items[0].DueAt == 0 || items[0].Phonetic != entry.Phonetic {
 		t.Fatalf("列表项缺少释义或到期时间: %+v", items[0])
 	}
 
@@ -102,16 +97,16 @@ func TestWordLifecycle(t *testing.T) {
 		t.Fatalf("更新单词不应重置记忆卡: card=%+v err=%v", card2, err)
 	}
 
-	// 从词库删除后，单词不再属于任何词库，释义和记忆卡一并删除。
-	if err := st.DeleteWordFromLibrary(libID, "resilient"); err != nil {
+	// 删除单词后，释义和记忆卡一并删除。
+	if err := st.DeleteWord("resilient"); err != nil {
 		t.Fatalf("删除单词失败: %v", err)
 	}
-	items, err = st.ListWordsByLibrary(libID)
+	page, err = st.ListWordsPage("", "all", 1, 50)
 	if err != nil {
 		t.Fatalf("删除后列出单词失败: %v", err)
 	}
-	if len(items) != 0 {
-		t.Fatalf("删除后词库应为空: %+v", items)
+	if len(page.Items) != 0 {
+		t.Fatalf("删除后单词列表应为空: %+v", page.Items)
 	}
 	card, err = st.GetCard("resilient")
 	if err != nil || card != nil {

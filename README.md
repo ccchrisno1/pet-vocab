@@ -40,7 +40,6 @@ pet-vocab/
 │   │   ├── words.go        # 单词释义与列表
 │   │   ├── cards.go        # 记忆卡、掌握程度、到期分组与整体进度
 │   │   ├── wordlist.go     # 全局单词分页、掌握程度筛选与重新学习
-│   │   ├── libraries.go    # 旧版词库数据结构（仅保留兼容）
 │   ├── logging/            # 分级日志（dev/prod 默认级别、环境变量覆盖）
 │   └── platform/           # Windows 原生调用（其他平台为 clickthrough_other.go 空实现）
 │       ├── winapi_windows.go       # Win32 函数、窗口矩形/DPI/工作区

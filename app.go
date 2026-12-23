@@ -17,8 +17,7 @@ import (
 )
 
 const (
-	manualTriggerKey = "manual_trigger_request"
-	skipPostpone     = 10 * time.Minute // 点"稍后"后推迟多久再考
+	skipPostpone = 10 * time.Minute // 点"稍后"后推迟多久再考
 
 	// 桌宠窗口（透明、置顶、可点击穿透）只包围宠物和气泡。
 	idleWindowWidth  = 320
@@ -57,7 +56,7 @@ func NewApp() *App {
 }
 
 // startup 在 Wails 就绪后调用：初始化数据库、调度器。
-// 设置窗口模式下只打开数据库和配置，不启动调度器，避免同一份计划被触发两次。
+// 设置窗口模式下只打开数据库，不启动调度器，避免同一份计划被触发两次。
 func (a *App) startup(ctx context.Context) {
 	a.ctx = ctx
 
@@ -103,7 +102,7 @@ func (a *App) startup(ctx context.Context) {
 		platform.DockPetToRightEdge(hwnd)
 	}
 
-	// 监听设置窗口对词库的修改，以及手动复习请求。
+	// 监听设置窗口对单词和词典的修改，以及手动复习请求。
 	go a.watchExternalChanges(ctx)
 }
 
@@ -147,12 +146,10 @@ func (a *App) stopSettingsChild() {
 }
 
 // watchExternalChanges 在桌宠进程中轮询数据库，接收设置窗口（独立进程）的改动：
-//   - 手动复习请求 -> 立即触发一组复习；
 //   - 复习中的单词被删除或重命名 -> 取消当前复习组。
 //
 // 使用轮询而不是跨进程 IPC，简单可靠；500ms 的延迟对设置修改来说不可感知。
 func (a *App) watchExternalChanges(ctx context.Context) {
-	lastTrigger, _ := a.store.GetSetting(manualTriggerKey)
 	ticker := time.NewTicker(500 * time.Millisecond)
 	defer ticker.Stop()
 
@@ -162,11 +159,6 @@ func (a *App) watchExternalChanges(ctx context.Context) {
 			return
 		case <-ticker.C:
 			a.syncQuizWithStore()
-			if cur, err := a.store.GetSetting(manualTriggerKey); err == nil && cur != "" && cur != lastTrigger {
-				lastTrigger = cur
-				logging.Infof("收到设置窗口的手动抽查请求")
-				a.StartReview()
-			}
 		}
 	}
 }

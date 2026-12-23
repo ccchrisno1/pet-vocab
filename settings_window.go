@@ -6,26 +6,12 @@ import (
 	"os/exec"
 	"strconv"
 	"strings"
-	"time"
 
 	"pet-vocab/internal/logging"
 	"pet-vocab/internal/platform"
 
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 )
-
-// RequestQuiz 由设置窗口调用：写入一个请求序号，桌宠进程轮询到后会立即触发一次抽查。
-func (a *App) RequestQuiz() error {
-	if a.store == nil {
-		return fmt.Errorf("数据库尚未就绪")
-	}
-	seq := strconv.FormatInt(time.Now().UnixNano(), 10)
-	if err := a.store.SetSetting(manualTriggerKey, seq); err != nil {
-		return fmt.Errorf("发送抽查请求失败: %w", err)
-	}
-	logging.Infof("设置窗口已发送手动抽查请求")
-	return nil
-}
 
 // QuitApp 退出桌宠进程；shutdown 里会同时结束设置窗口子进程。
 func (a *App) QuitApp() {

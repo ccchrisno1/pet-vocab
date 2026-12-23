@@ -1,4 +1,4 @@
-// Package storage 负责把单词、记忆卡与词库持久化到 SQLite。
+// Package storage 负责把单词、记忆卡与复习状态持久化到 SQLite。
 // 使用纯 Go 的 modernc.org/sqlite 驱动，无需 CGO。
 package storage
 
@@ -67,18 +67,6 @@ func (s *Store) migrate() error {
 			key   TEXT PRIMARY KEY,
 			value TEXT NOT NULL
 		)`,
-		`CREATE TABLE IF NOT EXISTS libraries (
-			id         INTEGER PRIMARY KEY AUTOINCREMENT,
-			name       TEXT NOT NULL UNIQUE,
-			is_default INTEGER NOT NULL DEFAULT 0,
-			sort_order INTEGER NOT NULL DEFAULT 0
-		)`,
-		`CREATE TABLE IF NOT EXISTS library_words (
-			library_id INTEGER NOT NULL,
-			word       TEXT NOT NULL,
-			PRIMARY KEY (library_id, word)
-		)`,
-		`CREATE INDEX IF NOT EXISTS idx_library_words_word ON library_words(word)`,
 		`CREATE INDEX IF NOT EXISTS idx_cards_due ON cards(due_at)`,
 		// 复习计划现在由软件自动管理，清理旧版本的自定义计划表。
 		`DROP TABLE IF EXISTS plan_libraries`,
@@ -95,7 +83,16 @@ func (s *Store) migrate() error {
 	if err := s.migrateDictionaryColumns(); err != nil {
 		return err
 	}
-	return s.removeDefaultLibraries()
+	// 清理旧版本的默认词库后，再移除已经完全不再使用的词库表。
+	if err := s.removeDefaultLibraries(); err != nil {
+		return err
+	}
+	for _, q := range []string{`DROP TABLE IF EXISTS library_words`, `DROP TABLE IF EXISTS libraries`} {
+		if _, err := s.db.Exec(q); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // tableHasColumn 检查表里是否已经有某个字段。
@@ -120,6 +117,12 @@ func (s *Store) tableHasColumn(table, column string) (bool, error) {
 	return false, rows.Err()
 }
 
+func (s *Store) tableExists(name string) (bool, error) {
+	var n int
+	err := s.db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name=?`, name).Scan(&n)
+	return n > 0, err
+}
+
 // migrateDictionaryColumns 为旧版 dictionary 表补上音标字段，并尽量从旧的 ECDICT 详情中恢复音标。
 func (s *Store) migrateDictionaryColumns() error {
 	columns := []struct{ name, ddl string }{
@@ -141,7 +144,10 @@ func (s *Store) migrateDictionaryColumns() error {
 		}
 	}
 
-	rows, err := s.db.Query(`SELECT word, phonetic, detail, translation, definition, forms, tags FROM dictionary`)
+	rows, err := s.db.Query(`SELECT word, phonetic, detail, translation, definition, forms, tags
+		FROM dictionary
+		WHERE (phonetic='' AND detail LIKE '音标：/%')
+		   OR (translation='' AND definition='' AND forms='' AND tags='' AND detail <> '')`)
 	if err != nil {
 		return err
 	}
@@ -336,6 +342,13 @@ func (s *Store) migrateLegacyCards() error {
 // removeDefaultLibraries 删除旧版本自动创建的两个默认词库。
 // 同时清理只属于这些词库、不再属于任何词库的单词与记忆卡。
 func (s *Store) removeDefaultLibraries() error {
+	exists, err := s.tableExists("libraries")
+	if err != nil {
+		return err
+	}
+	if !exists {
+		return nil
+	}
 	var count int
 	if err := s.db.QueryRow(`SELECT COUNT(*) FROM libraries WHERE is_default=1`).Scan(&count); err != nil {
 		return err

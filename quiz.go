@@ -43,15 +43,12 @@ type quizSession struct {
 
 // ReviewOverview 是设置页“复习计划”展示的内置节奏和整体进度。
 type ReviewOverview struct {
-	Stages             []ebbinghaus.StageInfo `json:"stages"`
-	TotalWords         int                    `json:"totalWords"`
-	MasteredWords      int                    `json:"masteredWords"`
-	NextReviewAt       int64                  `json:"nextReviewAt"`
-	DueWords           int                    `json:"dueWords"`
-	AverageMastery     int                    `json:"averageMastery"`
-	GroupWindowMinutes int                    `json:"groupWindowMinutes"`
-	GroupLimit         int                    `json:"groupLimit"`
-	PetName            string                 `json:"petName"`
+	Stages        []ebbinghaus.StageInfo `json:"stages"`
+	TotalWords    int                    `json:"totalWords"`
+	MasteredWords int                    `json:"masteredWords"`
+	NextReviewAt  int64                  `json:"nextReviewAt"`
+	DueWords      int                    `json:"dueWords"`
+	PetName       string                 `json:"petName"`
 }
 
 // currentCardLocked 返回当前待答卡；调用前必须持有 a.mu。
@@ -178,7 +175,7 @@ func (a *App) triggerQuiz() bool {
 	return a.showQuizGroup(cards, "到点复习")
 }
 
-// StartReview 手动开始复习（右键菜单“开始复习” / 设置页“立即复习”）。
+// StartReview 手动开始复习（桌宠右键菜单或托盘菜单的“开始复习”）。
 // 优先选择到期的一组；如果没有到期词，会提前复习最近将要到期的一组。
 func (a *App) StartReview() bool {
 	if a.settingsOnly || a.store == nil {
@@ -207,7 +204,7 @@ func (a *App) StartReview() bool {
 	}
 	if len(cards) == 0 {
 		if a.ctx != nil {
-			runtime.EventsEmit(a.ctx, "pet:notice", "词库还是空的，先去添加单词吧")
+			runtime.EventsEmit(a.ctx, "pet:notice", "单词列表还是空的，先去添加单词吧")
 		}
 		return false
 	}
@@ -382,22 +379,19 @@ func (a *App) cancelQuizContainingWord(word string) bool {
 // GetReviewOverview 返回设置页“复习计划”所需的内置节奏和整体进度。
 func (a *App) GetReviewOverview() (ReviewOverview, error) {
 	overview := ReviewOverview{
-		Stages:             ebbinghaus.Stages(),
-		GroupWindowMinutes: int(reviewGroupWindow.Minutes()),
-		GroupLimit:         reviewGroupLimit,
-		PetName:            reviewPetName,
+		Stages:  ebbinghaus.Stages(),
+		PetName: reviewPetName,
 	}
 	if a.store == nil {
 		return overview, nil
 	}
 	now := time.Now()
-	stats, err := a.store.GetCardStats(now)
+	stats, err := a.store.GetCardStats()
 	if err != nil {
 		return overview, err
 	}
 	overview.TotalWords = stats.TotalWords
 	overview.MasteredWords = stats.MasteredWords
-	overview.AverageMastery = stats.AverageMastery
 
 	// “待复习单词数”表示下一组需要复习的单词数（与桌宠实际弹出的分组一致），
 	// 不是所有已经逾期单词的总数。

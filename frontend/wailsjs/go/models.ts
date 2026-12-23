@@ -25,9 +25,6 @@ export namespace main {
 	    masteredWords: number;
 	    nextReviewAt: number;
 	    dueWords: number;
-	    averageMastery: number;
-	    groupWindowMinutes: number;
-	    groupLimit: number;
 	    petName: string;
 	
 	    static createFrom(source: any = {}) {
@@ -41,9 +38,6 @@ export namespace main {
 	        this.masteredWords = source["masteredWords"];
 	        this.nextReviewAt = source["nextReviewAt"];
 	        this.dueWords = source["dueWords"];
-	        this.averageMastery = source["averageMastery"];
-	        this.groupWindowMinutes = source["groupWindowMinutes"];
-	        this.groupLimit = source["groupLimit"];
 	        this.petName = source["petName"];
 	    }
 	

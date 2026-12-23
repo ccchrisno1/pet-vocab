@@ -26,7 +26,7 @@ const (
 	Trace Level = iota
 	// Debug 调试信息，例如穿透状态切换、点击/拖动判定。
 	Debug
-	// Info 关键生命周期事件，例如启动、配置更新、触发抽查。
+	// Info 关键生命周期事件，例如启动、单词变更、触发复习。
 	Info
 	// Warn 可恢复的异常。
 	Warn

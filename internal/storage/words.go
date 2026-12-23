@@ -8,7 +8,7 @@ import (
 	"pet-vocab/internal/ebbinghaus"
 )
 
-// WordEntry 词库条目：单词 + 可接受的标准释义（多个同义词用分隔存）。
+// WordEntry 词典条目：单词 + 可接受的标准释义（多个同义词用分隔存）。
 type WordEntry struct {
 	Word        string   `json:"word"`
 	Phonetic    string   `json:"phonetic"`
@@ -21,9 +21,9 @@ type WordEntry struct {
 	Tags        string   `json:"tags"`        // 考试标签
 }
 
-// --- 词库操作 ---
+// --- 词条操作 ---
 
-// UpsertWord 新增或更新一个词库条目（用户导入生词时调用）。
+// UpsertWord 新增或更新一个词典条目（生词导入和表单保存都会调用）。
 func (s *Store) UpsertWord(e WordEntry) error {
 	accepted := joinAccepted(e.Accepted)
 	_, err := s.db.Exec(
@@ -45,7 +45,7 @@ func (s *Store) UpsertWord(e WordEntry) error {
 	return nil
 }
 
-// GetWord 取词库条目。
+// GetWord 取词典条目。
 func (s *Store) GetWord(word string) (*WordEntry, error) {
 	var phonetic, accepted, pos, detail, translation, definition, forms, tags string
 	err := s.db.QueryRow(
@@ -63,7 +63,7 @@ func (s *Store) GetWord(word string) (*WordEntry, error) {
 	}, nil
 }
 
-// UpdateWord 编辑全局单词列表中的一个单词（不再依赖词库）。
+// UpdateWord 编辑全局单词列表中的一个单词。
 // 重命名时保留掌握程度和复习阶段；不允许重命名为一个已经存在的单词。
 func (s *Store) UpdateWord(oldWord string, entry WordEntry) error {
 	oldWord = strings.TrimSpace(oldWord)
@@ -121,10 +121,6 @@ func (s *Store) UpdateWord(oldWord string, entry WordEntry) error {
 		if _, err := tx.Exec(`UPDATE cards SET word=? WHERE word=?`, newWord, oldWord); err != nil {
 			return err
 		}
-		// 旧版本的词库归属信息也同步改名，避免留下孤儿数据。
-		if _, err := tx.Exec(`UPDATE library_words SET word=? WHERE word=?`, newWord, oldWord); err != nil {
-			return err
-		}
 		return tx.Commit()
 	}
 
@@ -158,13 +154,10 @@ func (s *Store) DeleteWord(word string) error {
 	if _, err := tx.Exec(`DELETE FROM cards WHERE word=?`, word); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(`DELETE FROM library_words WHERE word=?`, word); err != nil {
-		return err
-	}
 	return tx.Commit()
 }
 
-// WordItem 是词库列表项：词库信息 + 记忆卡状态（设置页展示用）。
+// WordItem 是单词列表项：词典信息 + 记忆卡状态（设置页展示用）。
 type WordItem struct {
 	Word        string   `json:"word"`
 	Phonetic    string   `json:"phonetic"`

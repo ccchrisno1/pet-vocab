@@ -74,7 +74,7 @@ func TestQuizLoop(t *testing.T) {
 	a, _ := newTestApp(t)
 
 	if a.triggerQuiz() {
-		t.Fatal("空词库不应触发复习")
+		t.Fatal("空单词列表不应触发复习")
 	}
 	addTestWord(t, a, "apple", "苹果, 苹果公司")
 	// 新词首次复习安排在 20 分钟后，不应立即到期。
@@ -256,7 +256,7 @@ func TestDeleteCurrentWordCancelsGroup(t *testing.T) {
 
 func TestUpdateWord(t *testing.T) {
 	a, _ := newTestApp(t)
-	if err := a.store.UpsertWord(storage.WordEntry{Word: "apple", Accepted: []string{"苹果"}, Pos: "n.", Detail: "旧详情"}); err != nil {
+	if err := a.store.UpsertWord(storage.WordEntry{Word: "apple", Accepted: []string{"苹果"}, Pos: "n.", Translation: "n. 苹果"}); err != nil {
 		t.Fatalf("添加单词失败: %v", err)
 	}
 	setCardProgress(t, a.store, "apple", 60, 3, time.Now().Add(-time.Second))
@@ -265,14 +265,18 @@ func TestUpdateWord(t *testing.T) {
 	}
 
 	// 重命名正在复习的单词：更新拼写、释义和详情，并取消当前复习组。
-	if err := a.UpdateWord("apple", "apples", "苹果们, 苹果公司", "n.", "新详情"); err != nil {
+	if err := a.SaveWordForm(WordForm{
+		OriginalWord: "apple", Word: "apples", Phonetic: "ˈæplz",
+		Translation: "n. 苹果们, 苹果公司", Definition: "n. plural of apple",
+		Forms: "复数：apples", Tags: "中考",
+	}); err != nil {
 		t.Fatalf("编辑单词失败: %v", err)
 	}
 	if a.currentCard() != nil || a.session != nil {
 		t.Fatal("被重命名的单词所在复习组应被取消")
 	}
 	items := listAllWords(t, a)
-	if len(items) != 1 || items[0].Word != "apples" || items[0].Pos != "n." || items[0].Detail != "新详情" {
+	if len(items) != 1 || items[0].Word != "apples" || items[0].Pos != "n." || items[0].Phonetic != "ˈæplz" {
 		t.Fatalf("编辑后的单词内容不符合预期: items=%+v", items)
 	}
 	if strings.Join(items[0].Accepted, "|") != "苹果们|苹果公司" {
@@ -286,7 +290,11 @@ func TestUpdateWord(t *testing.T) {
 	if !a.triggerQuiz() {
 		t.Fatal("重命名后的新词应仍可触发复习")
 	}
-	if err := a.UpdateWord("apples", "apples", "苹果, 苹果公司, 苹果树", "n.", "再次修改"); err != nil {
+	if err := a.SaveWordForm(WordForm{
+		OriginalWord: "apples", Word: "apples", Phonetic: "ˈæplz",
+		Translation: "n. 苹果, 苹果公司, 苹果树", Definition: "n. updated definition",
+		Forms: "复数：apples", Tags: "中考 / 高考",
+	}); err != nil {
 		t.Fatalf("修改同名单词失败: %v", err)
 	}
 	if a.currentCard() == nil || a.currentCard().Word != "apples" {
@@ -298,7 +306,9 @@ func TestUpdateWord(t *testing.T) {
 	a.NextQuizWord()
 
 	addTestWord(t, a, "banana", "香蕉")
-	if err := a.UpdateWord("apples", "banana", "苹果", "", ""); err == nil {
+	if err := a.SaveWordForm(WordForm{
+		OriginalWord: "apples", Word: "banana", Translation: "n. 苹果",
+	}); err == nil {
 		t.Fatal("重命名为已存在的单词应失败")
 	}
 }
@@ -327,8 +337,18 @@ func TestGlobalWordCRUD(t *testing.T) {
 
 func TestAddWordAutoFillsFromECDICT(t *testing.T) {
 	a, _ := newTestApp(t)
-	if err := a.AddWord("  Apple  "); err != nil {
-		t.Fatalf("自动查词添加失败: %v", err)
+	looked, err := a.LookupWord("  Apple  ")
+	if err != nil {
+		t.Fatalf("自动查词失败: %v", err)
+	}
+	if looked.Word != "apple" {
+		t.Fatalf("ECDICT 应返回标准拼写 apple: %+v", looked)
+	}
+	if err := a.SaveWordForm(WordForm{
+		Word: looked.Word, Phonetic: looked.Phonetic, Translation: looked.Translation,
+		Definition: looked.Definition, Forms: looked.Forms, Tags: looked.Tags,
+	}); err != nil {
+		t.Fatalf("保存自动查词结果失败: %v", err)
 	}
 	items := listAllWords(t, a)
 	if len(items) != 1 || items[0].Word != "apple" {
@@ -355,72 +375,104 @@ func TestAddWordAutoFillsFromECDICT(t *testing.T) {
 		t.Fatalf("新添加的单词应在约 20 分钟后首次复习: due=%v", card.DueAt)
 	}
 	// 大小写不同仍然是同一个 ECDICT 词条，不应重复创建。
-	if err := a.AddWord("APPLE"); err != nil {
+	upper, err := a.LookupWord("APPLE")
+	if err != nil || upper.Word != "apple" {
+		t.Fatalf("大写查询应返回同一个 ECDICT 词条: %+v err=%v", upper, err)
+	}
+	if err := a.SaveWordForm(WordForm{
+		Word: upper.Word, Phonetic: upper.Phonetic, Translation: upper.Translation,
+		Definition: upper.Definition, Forms: upper.Forms, Tags: upper.Tags,
+	}); err != nil {
 		t.Fatalf("大写重新添加失败: %v", err)
 	}
 	if items := listAllWords(t, a); len(items) != 1 {
 		t.Fatalf("大小写不同的同一单词不应重复: %+v", items)
 	}
-	if err := a.AddWord("zzzz-not-in-dictionary"); err == nil {
-		t.Fatal("ECDICT 未收录的单词应返回错误")
+	if missing, err := a.LookupWord("zzzz-not-in-dictionary"); err != nil || missing.Word != "" {
+		t.Fatalf("ECDICT 未收录的单词应返回空条目: %+v err=%v", missing, err)
 	}
 }
 
-func TestLookupWordAndSaveWordWithEditedDictionaryFields(t *testing.T) {
+func TestLookupWordAndSaveWordFormEdits(t *testing.T) {
 	a, _ := newTestApp(t)
 	entry, err := a.LookupWord("Apple")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if entry.Word != "apple" || entry.Phonetic == "" || !strings.Contains(strings.Join(entry.Accepted, "|"), "苹果") {
-		t.Fatalf("LookupWord 返回的词典内容不符合预期: %+v", entry)
+	if entry.Word != "apple" || entry.Phonetic == "" || entry.Translation == "" || entry.Definition == "" || entry.Forms == "" || entry.Tags == "" {
+		t.Fatalf("LookupWord 返回的结构化词典内容不符合预期: %+v", entry)
+	}
+	if !strings.Contains(strings.Join(entry.Accepted, "|"), "苹果") || entry.Pos == "" {
+		t.Fatalf("LookupWord 应返回词性和释义: %+v", entry)
 	}
 	missing, err := a.LookupWord("zzzz-not-in-dictionary")
 	if err != nil || missing.Word != "" {
 		t.Fatalf("未收录单词 LookupWord 应返回空条目: %+v err=%v", missing, err)
 	}
 
-	// 保存用户在表单里用铅笔修改过的词典字段。
-	if err := a.SaveWord("", "apple", entry.Phonetic, "苹果 / 苹果树", "n. / v.", "自定义详情"); err != nil {
-		t.Fatalf("SaveWord 新增失败: %v", err)
+	// 用表单保存用户用铅笔修改过的结构化词典字段。
+	if err := a.SaveWordForm(WordForm{
+		Word: "apple", Phonetic: entry.Phonetic, Translation: "n. 苹果, 苹果树\nv. 估值",
+		Definition: "n. fruit\nv. estimate", Forms: entry.Forms, Tags: "中考",
+	}); err != nil {
+		t.Fatalf("SaveWordForm 新增失败: %v", err)
 	}
 	got, _ := a.store.GetWord("apple")
-	if got == nil || got.Phonetic != entry.Phonetic || got.Pos != "n. / v." || got.Detail != "自定义详情" {
+	if got == nil || got.Phonetic != entry.Phonetic || got.Pos != "n. / v." || got.Definition != "n. fruit\nv. estimate" || got.Forms != entry.Forms || got.Tags != "中考" {
 		t.Fatalf("保存后的词典字段不符合预期: %+v", got)
 	}
-	if strings.Join(got.Accepted, "|") != "苹果|苹果树" {
+	if strings.Join(got.Accepted, "|") != "苹果|苹果树|估值" {
 		t.Fatalf("保存后的释义不符合预期: %v", got.Accepted)
 	}
 
-	// 编辑时只改释义和详情，音标仍可单独修改。
-	if err := a.SaveWord("apple", "apple", "ˈæpəl", "苹果, 苹果公司", "n.", "新的详情"); err != nil {
-		t.Fatalf("SaveWord 编辑失败: %v", err)
+	// 编辑时修改音标和释义，掌握进度保留。
+	setCardProgress(t, a.store, "apple", 60, 3, time.Now().Add(time.Hour))
+	if err := a.SaveWordForm(WordForm{
+		OriginalWord: "apple", Word: "apple", Phonetic: "ˈæpəl",
+		Translation: "n. 苹果, 苹果公司", Definition: "n. fruit", Forms: "复数：apples", Tags: "中考 / 高考",
+	}); err != nil {
+		t.Fatalf("SaveWordForm 编辑失败: %v", err)
 	}
 	got, _ = a.store.GetWord("apple")
-	if got == nil || got.Phonetic != "ˈæpəl" || got.Detail != "新的详情" || strings.Join(got.Accepted, "|") != "苹果|苹果公司" {
+	if got == nil || got.Phonetic != "ˈæpəl" || got.Definition != "n. fruit" || strings.Join(got.Accepted, "|") != "苹果|苹果公司" {
 		t.Fatalf("编辑后的词典字段不符合预期: %+v", got)
 	}
-	setCardProgress(t, a.store, "apple", 60, 3, time.Now().Add(time.Hour))
-	if err := a.SaveWord("apple", "apples", got.Phonetic, "苹果们", "n.", "复数详情"); err != nil {
-		t.Fatalf("SaveWord 重命名失败: %v", err)
+	if card, _ := a.store.GetCard("apple"); card == nil || card.Mastery != 60 || card.Stage != 3 {
+		t.Fatalf("编辑后应保留掌握程度: %+v", card)
+	}
+
+	// 重命名时保留掌握进度。
+	if err := a.SaveWordForm(WordForm{
+		OriginalWord: "apple", Word: "apples", Phonetic: "ˈæpəlz",
+		Translation: "n. 苹果们", Definition: "plural of apple", Forms: "复数：apples",
+	}); err != nil {
+		t.Fatalf("SaveWordForm 重命名失败: %v", err)
+	}
+	if old, _ := a.store.GetWord("apple"); old != nil {
+		t.Fatalf("重命名后旧单词不应存在: %+v", old)
 	}
 	renamed, _ := a.store.GetWord("apples")
-	if renamed == nil || renamed.Phonetic != got.Phonetic || renamed.Detail != "复数详情" {
+	if renamed == nil || renamed.Phonetic != "ˈæpəlz" || renamed.Detail == "" {
 		t.Fatalf("重命名后的词典字段不符合预期: %+v", renamed)
 	}
-	renamedCard, _ := a.store.GetCard("apples")
-	if renamedCard == nil || renamedCard.Mastery != 60 || renamedCard.Stage != 3 {
-		t.Fatalf("重命名后应保留掌握程度: %+v", renamedCard)
+	if card, _ := a.store.GetCard("apples"); card == nil || card.Mastery != 60 || card.Stage != 3 {
+		t.Fatalf("重命名后应保留掌握程度: %+v", card)
 	}
 	if oldCard, _ := a.store.GetCard("apple"); oldCard != nil {
 		t.Fatalf("重命名后旧记忆卡不应存在: %+v", oldCard)
 	}
+
 	// ECDICT 没收录的词也可以由用户用铅笔补全后保存。
-	if err := a.SaveWord("", "my-custom-word", "maɪ", "我的词 / 自定义词", "n.", "手动补充的详情"); err != nil {
+	if err := a.SaveWordForm(WordForm{
+		Word: "my-custom-word", Phonetic: "maɪ", Translation: "n. 我的词, 自定义词", Definition: "custom definition",
+	}); err != nil {
 		t.Fatalf("手动补充单词失败: %v", err)
 	}
-	if got, _ := a.store.GetWord("my-custom-word"); got == nil || got.Phonetic != "maɪ" {
+	if got, _ := a.store.GetWord("my-custom-word"); got == nil || got.Phonetic != "maɪ" || strings.Join(got.Accepted, "|") != "我的词|自定义词" {
 		t.Fatalf("手动补充的单词未保存完整: %+v", got)
+	}
+	if got, _ := a.store.GetCard("my-custom-word"); got == nil {
+		t.Fatal("手动补充的单词应建立记忆卡")
 	}
 }
 
@@ -570,10 +622,10 @@ func TestStartReviewFallsBackToUpcomingGroup(t *testing.T) {
 func TestStartReviewEmptyVocabulary(t *testing.T) {
 	a, _ := newTestApp(t)
 	if a.StartReview() {
-		t.Fatal("空词库不应弹出复习")
+		t.Fatal("空单词列表不应弹出复习")
 	}
 	if a.session != nil {
-		t.Fatal("空词库不应创建复习组")
+		t.Fatal("空单词列表不应创建复习组")
 	}
 }
 
@@ -601,14 +653,11 @@ func TestReviewOverviewAndWordMastery(t *testing.T) {
 	if len(overview.Stages) != 9 || overview.Stages[0].Interval != "20 分钟" || overview.Stages[1].Interval != "1 小时" {
 		t.Fatalf("复习阶段不符合预期: %+v", overview.Stages)
 	}
-	if overview.TotalWords != 2 || overview.DueWords != 1 || overview.MasteredWords != 1 || overview.AverageMastery != 70 {
+	if overview.TotalWords != 2 || overview.DueWords != 1 || overview.MasteredWords != 1 {
 		t.Fatalf("复习总览统计不符合预期: %+v", overview)
 	}
 	if overview.NextReviewAt != due.Unix() || overview.PetName != "Haru" {
 		t.Fatalf("下次复习时间或桌宠名字不符合预期: %+v", overview)
-	}
-	if overview.GroupWindowMinutes != 10 || overview.GroupLimit != 10 {
-		t.Fatalf("分组参数不符合预期: window=%d limit=%d", overview.GroupWindowMinutes, overview.GroupLimit)
 	}
 }
 
@@ -745,17 +794,11 @@ func TestResetWordsForRelearning(t *testing.T) {
 	}
 }
 
-func TestSettingsCannotStartReviewButCanRequestIt(t *testing.T) {
+func TestSettingsCannotStartReview(t *testing.T) {
 	_, st := newTestApp(t)
 	settings := &App{store: st, settingsOnly: true}
 	if settings.StartReview() {
 		t.Fatal("设置进程不应启动复习")
-	}
-	if err := settings.RequestQuiz(); err != nil {
-		t.Fatalf("发送手动复习请求失败: %v", err)
-	}
-	if seq, err := st.GetSetting(manualTriggerKey); err != nil || seq == "" {
-		t.Fatalf("手动复习请求未写入: seq=%q err=%v", seq, err)
 	}
 }
 
