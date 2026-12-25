@@ -17,6 +17,7 @@ type Result struct {
 	Matched    string `json:"matched"`    // 命中的标准释义（答对时展示）
 	UserInput  string `json:"userInput"`  // 用户输入原文
 	Normalized string `json:"normalized"` // 归一化后的输入
+	MatchType  string `json:"matchType"`  // exact / contains / synonym / typo / overlap / wrong
 }
 
 // Grade 对用户答案判分。
@@ -29,6 +30,7 @@ func Grade(userInput string, accepted []string) Result {
 	if norm == "" {
 		r.Correct = false
 		r.Quality = qualityWrong
+		r.MatchType = "wrong"
 		return r
 	}
 
@@ -38,6 +40,7 @@ func Grade(userInput string, accepted []string) Result {
 			r.Correct = true
 			r.Quality = qualityEasy
 			r.Matched = a
+			r.MatchType = "exact"
 			return r
 		}
 	}
@@ -50,11 +53,40 @@ func Grade(userInput string, accepted []string) Result {
 			r.Correct = true
 			r.Quality = qualityGood
 			r.Matched = a
+			r.MatchType = "contains"
 			return r
 		}
 	}
 
-	// 3) 关键字符重叠度判定（应对"近义表达"）
+	// 3) 同义词表：用户输入与标准释义属于同一同义词组，例如 好的→不错。
+	if matched, ok := findSynonymAccepted(norm, accepted); ok {
+		r.Correct = true
+		r.Quality = qualityGood
+		r.Matched = matched
+		r.MatchType = "synonym"
+		return r
+	}
+
+	// 4) 笔误：与标准释义只差一个字且读音相同，例如 苹果→平果、苹国。
+	for _, a := range accepted {
+		if isTypo(norm, normalize(a)) {
+			r.Correct = true
+			r.Quality = qualityHard
+			r.Matched = a
+			r.MatchType = "typo"
+			return r
+		}
+	}
+	// 同义词本身也可以有同音笔误，例如 好的 的同义词 不错→不措。
+	if matched, ok := findSynonymTypo(norm, accepted); ok {
+		r.Correct = true
+		r.Quality = qualityHard
+		r.Matched = matched
+		r.MatchType = "typo"
+		return r
+	}
+
+	// 5) 关键字符重叠度判定（应对"近义表达"）
 	//    计算用户输入与每个标准释义的字符重合比例，高则视为"勉强对"
 	bestRatio := 0.0
 	bestMatch := ""
@@ -69,12 +101,14 @@ func Grade(userInput string, accepted []string) Result {
 		r.Correct = true
 		r.Quality = qualityHard // 意思接近但不精确，算勉强对
 		r.Matched = bestMatch
+		r.MatchType = "overlap"
 		return r
 	}
 
-	// 4) 答错
+	// 6) 答错
 	r.Correct = false
 	r.Quality = qualityWrong
+	r.MatchType = "wrong"
 	if len(accepted) > 0 {
 		r.Matched = accepted[0]
 	}
@@ -84,8 +118,8 @@ func Grade(userInput string, accepted []string) Result {
 // 回答质量分常量。
 const (
 	qualityWrong = 1
-	qualityHard  = 3
-	qualityGood  = 4
+	qualityHard  = 3 // 重合度接近、同音笔误
+	qualityGood  = 4 // 包含关系、同义表达
 	qualityEasy  = 5
 )
 

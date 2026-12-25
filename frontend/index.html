@@ -27,8 +27,21 @@
     <div id="quizCard" class="quiz-card hidden">
       <div class="quiz-card__head">
         <span class="quiz-card__word" id="quizWord">word</span>
-        <span class="quiz-card__pos" id="quizPos"></span>
         <span class="quiz-card__progress hidden" id="quizProgress"></span>
+      </div>
+      <div class="quiz-card__phonetic-line">
+        <span id="quizPhonetic" class="quiz-card__phonetic hidden"></span>
+        <button id="btnSpeakWord" class="quiz-card__speak" type="button" aria-label="朗读单词" title="朗读单词">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M4 9v6h4l5 4V5L8 9H4Z" />
+            <path d="M16 8.5a5 5 0 0 1 0 7" />
+            <path d="M18.5 6a8.5 8.5 0 0 1 0 12" />
+          </svg>
+        </button>
+      </div>
+      <div id="quizOverdue" class="quiz-card__overdue hidden">
+        <strong>已过期单词</strong>
+        <span id="quizOverdueTime"></span>
       </div>
       <div id="quizScope" class="quiz-card__scope hidden"></div>
       <input

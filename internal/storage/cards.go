@@ -72,44 +72,34 @@ func (s *Store) GetCard(word string) (*ebbinghaus.Card, error) {
 	return c, err
 }
 
-// NextDueReviewGroup 返回当前最早到期的一组卡片。
-// 以最早到期的卡片为基准，把下次复习时间落在 [anchor, anchor+window] 内的卡片
-// 归为同一组（包含稍微提前到期的卡片），避免只按 due_at 精确相等而把一组拆散。
-func (s *Store) NextDueReviewGroup(now time.Time, window time.Duration, limit int) ([]*ebbinghaus.Card, error) {
-	due, err := s.queryCards(`SELECT `+cardColumns+` FROM cards WHERE due_at <= ? ORDER BY due_at ASC, word ASC`, now.Unix())
-	if err != nil || len(due) == 0 {
-		return nil, err
-	}
-	cutoff := due[0].DueAt.Add(window)
-	group, err := s.queryCards(`SELECT `+cardColumns+` FROM cards WHERE due_at <= ? ORDER BY due_at ASC, word ASC`, cutoff.Unix())
-	if err != nil {
-		return nil, err
-	}
-	return sliceReviewGroup(group, cutoff, limit), nil
+// ReviewGroup 是按原始到期时间划分的一组单词，ScheduledAt 是这一组的统一复习时间。
+type ReviewGroup struct {
+	Cards       []*ebbinghaus.Card
+	ScheduledAt time.Time
 }
 
-// NextUpcomingReviewGroup 返回最近将要到期的一组卡片，用于用户手动提前复习。
-func (s *Store) NextUpcomingReviewGroup(window time.Duration, limit int) ([]*ebbinghaus.Card, error) {
+// ReviewGroups 把所有单词按 dueAt 正序划分成组：
+// 每组以第一个（最早到期）单词的 dueAt 为组长，后续到期时间不超过
+// 组长时间 + window 的单词都进入这一组，组内单词数量不设上限。
+func (s *Store) ReviewGroups(window time.Duration) ([]ReviewGroup, error) {
 	all, err := s.queryCards(`SELECT ` + cardColumns + ` FROM cards ORDER BY due_at ASC, word ASC`)
 	if err != nil || len(all) == 0 {
 		return nil, err
 	}
-	cutoff := all[0].DueAt.Add(window)
-	return sliceReviewGroup(all, cutoff, limit), nil
-}
-
-func sliceReviewGroup(cards []*ebbinghaus.Card, cutoff time.Time, limit int) []*ebbinghaus.Card {
-	out := make([]*ebbinghaus.Card, 0, len(cards))
-	for _, c := range cards {
-		if c.DueAt.After(cutoff) {
-			break
+	groups := make([]ReviewGroup, 0)
+	for len(all) > 0 {
+		anchor := all[0].DueAt
+		cutoff := anchor.Add(window)
+		n := 1
+		for n < len(all) && !all[n].DueAt.After(cutoff) {
+			n++
 		}
-		out = append(out, c)
-		if limit > 0 && len(out) >= limit {
-			break
-		}
+		cards := make([]*ebbinghaus.Card, n)
+		copy(cards, all[:n])
+		groups = append(groups, ReviewGroup{Cards: cards, ScheduledAt: anchor})
+		all = all[n:]
 	}
-	return out
+	return groups, nil
 }
 
 // GetCardStats 返回总词数和已掌握词数。

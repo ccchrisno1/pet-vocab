@@ -11,7 +11,10 @@ const emote       = document.getElementById('emote');
 const speech      = document.getElementById('speech');
 const quizCard    = document.getElementById('quizCard');
 const quizWord    = document.getElementById('quizWord');
-const quizPos     = document.getElementById('quizPos');
+const quizPhonetic= document.getElementById('quizPhonetic');
+const quizOverdue = document.getElementById('quizOverdue');
+const quizOverdueTime = document.getElementById('quizOverdueTime');
+const btnSpeakWord= document.getElementById('btnSpeakWord');
 const quizProgress= document.getElementById('quizProgress');
 const quizScope   = document.getElementById('quizScope');
 const answerInput = document.getElementById('answerInput');
@@ -124,6 +127,29 @@ function showSpeech(text, duration = 2200) {
   setTimeout(() => speech.classList.add('hidden'), duration);
 }
 
+function cancelPronunciation() {
+  if (!('speechSynthesis' in window) || !window.speechSynthesis) return;
+  try { window.speechSynthesis.cancel(); } catch (err) { console.warn('停止读音失败', err); }
+}
+
+function speakWord(word) {
+  if (!word) return;
+  if (!('speechSynthesis' in window) || typeof window.SpeechSynthesisUtterance !== 'function') {
+    showSpeech('当前系统不支持单词朗读', 1800);
+    return;
+  }
+  try {
+    window.speechSynthesis.cancel();
+    const utterance = new window.SpeechSynthesisUtterance(word);
+    utterance.lang = 'en-US';
+    utterance.rate = 0.9;
+    window.speechSynthesis.speak(utterance);
+  } catch (err) {
+    console.warn('朗读单词失败', err);
+    showSpeech('单词朗读失败，请检查系统语音设置', 1800);
+  }
+}
+
 function shakeInput() {
   answerInput.classList.remove('shake');
   void answerInput.offsetWidth; // reflow，让动画可以重复播放
@@ -149,6 +175,7 @@ function notifyQuizDismissed() {
 // ===== 到点抽查：后端推送 quiz:show =====
 EventsOn && EventsOn('quiz:show', (payload) => {
   currentWord = payload.word;
+  cancelPronunciation();
   groupIndex = Number(payload.index) || 1;
   groupTotal = Number(payload.total) || 1;
   const promptIndex = Number(payload.promptIndex) || 1;
@@ -157,13 +184,22 @@ EventsOn && EventsOn('quiz:show', (payload) => {
   answerLocked = false;
   imeComposing = false;
   const scope = payload.scope ? String(payload.scope) : '';
+  const phonetic = String(payload.phonetic || '').trim().replace(/^\/+|\/+$/g, '');
+  const overdue = payload.overdue === true;
 
   // 宠物兴奋跳出来
   setPetState('excited');
-  showSpeech(scope ? `请说出它的${scope}含义~` : (groupTotal > 1 ? `一组 ${groupTotal} 个单词，第 ${groupIndex} 个~` : '考你一个词~'));
+  if (overdue) {
+    showSpeech(`这些单词已经过期了，先补复习吧~`);
+  } else {
+    showSpeech(scope ? `请说出它的${scope}含义~` : (groupTotal > 1 ? `一组 ${groupTotal} 个单词，第 ${groupIndex} 个~` : '考你一个词~'));
+  }
   // 填卡并展示
   quizWord.textContent = payload.word;
-  quizPos.textContent  = payload.pos || '';
+  quizPhonetic.textContent = phonetic ? `/${phonetic}/` : '暂无音标';
+  quizPhonetic.classList.remove('hidden');
+  quizOverdue.classList.toggle('hidden', !overdue);
+  quizOverdueTime.textContent = overdue ? `已过期 ${payload.overdueText || '不到 1 分钟'}` : '';
   quizProgress.textContent = groupTotal > 1 ? `第 ${groupIndex} / ${groupTotal} 个` : '';
   quizProgress.classList.toggle('hidden', groupTotal <= 1);
   quizScope.textContent = scope
@@ -192,6 +228,7 @@ EventsOn && EventsOn('quiz:show', (payload) => {
 
 // 当前正在抽查的词被删除时，后端通知收起测验卡
 EventsOn && EventsOn('quiz:cancel', () => {
+  cancelPronunciation();
   quizCard.classList.add('hidden');
   currentWord = '';
   lastResult = null;
@@ -237,8 +274,16 @@ async function submitAnswer() {
     // ✅ 答对：开心 + 竖大拇指
     setPetState('happy');
     showEmote('👍');
+    const matchType = result.matchType ?? result.MatchType ?? '';
+    const isFuzzyMatch = matchType === 'typo' || matchType === 'synonym';
     const praises = ['答对啦!', '漂亮!', '记得很牢~', '就是这么准!'];
-    showSpeech(praises[Math.floor(Math.random()*praises.length)]);
+    if (matchType === 'typo') {
+      showSpeech(`近似正确，标准写法是「${matchedAnswer(result)}」`, 2200);
+    } else if (matchType === 'synonym') {
+      showSpeech(`同义表达，算对啦！标准释义：${matchedAnswer(result)}`, 2200);
+    } else {
+      showSpeech(praises[Math.floor(Math.random()*praises.length)]);
+    }
     quizCard.classList.add('hidden');
     syncInteraction(); // 卡片收起 → 恢复宠物热区模式
     // 一组复习：播完短暂的夸奖反馈后继续组内下一个单词；最后一个答完再收起。
@@ -250,7 +295,7 @@ async function submitAnswer() {
         console.warn('切换到下一个单词失败', err);
         setTimeout(notifyQuizDismissed, 250);
       }
-    }, 1000);
+    }, isFuzzyMatch ? 1900 : 1000);
     setTimeout(() => {
       if (pet.classList.contains('pet--happy')) setPetState('idle');
     }, 1800);
@@ -268,6 +313,7 @@ async function submitAnswer() {
 
 // ===== 事件绑定 =====
 btnSubmit.addEventListener('click', submitAnswer);
+btnSpeakWord.addEventListener('click', () => speakWord(currentWord));
 
 // 中文输入法（IME）选词时按 Enter 只是确认候选词，不能当成提交答案。
 answerInput.addEventListener('compositionstart', () => { imeComposing = true; });

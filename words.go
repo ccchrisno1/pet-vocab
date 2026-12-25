@@ -158,7 +158,24 @@ func (a *App) ListWordsPage(search, masteryFilter string, page, pageSize int) (s
 		size := storage.NormalizeWordPageSize(pageSize)
 		return storage.WordPage{Items: []storage.WordItem{}, Page: 1, PageSize: size, TotalPages: 1}, nil
 	}
-	return a.store.ListWordsPage(search, masteryFilter, page, pageSize)
+	result, err := a.store.ListWordsPage(search, masteryFilter, page, pageSize)
+	if err != nil || len(result.Items) == 0 {
+		return result, err
+	}
+	// 原始 dueAt 仍用于排序和计算；展示字段使用每个单词所在复习组的统一时间。
+	// 所有过期组会合并为一个立刻复习的组，因此过期单词统一显示为现在。
+	now := time.Now()
+	plan, err := a.buildReviewPlan(now)
+	if err != nil {
+		return result, err
+	}
+	displayByWord := displayTimeForPlan(plan, now)
+	for i := range result.Items {
+		if displayAt, ok := displayByWord[result.Items[i].Word]; ok {
+			result.Items[i].NextReviewDisplay = displayAt
+		}
+	}
+	return result, nil
 }
 
 // DeleteWord 从全局单词列表删除一个单词及其记忆卡。

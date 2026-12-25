@@ -6,6 +6,10 @@ export function DeleteWord(arg1) {
   return window['go']['main']['App']['DeleteWord'](arg1);
 }
 
+export function GetAppSettings() {
+  return window['go']['main']['App']['GetAppSettings']();
+}
+
 export function GetReviewOverview() {
   return window['go']['main']['App']['GetReviewOverview']();
 }
@@ -52,6 +56,10 @@ export function ResetWordsForRelearning(arg1) {
 
 export function SaveWordForm(arg1) {
   return window['go']['main']['App']['SaveWordForm'](arg1);
+}
+
+export function SetAutoStart(arg1) {
+  return window['go']['main']['App']['SetAutoStart'](arg1);
 }
 
 export function SetClickThrough(arg1) {

@@ -106,6 +106,21 @@ func (a *App) startup(ctx context.Context) {
 	go a.watchExternalChanges(ctx)
 }
 
+// domReady 在桌宠前端事件监听已经注册完成后立即检查一次。
+// 启动时就已经过期（或刚刚到期）的单词无需再等 30 秒调度周期，马上弹卡补复习。
+func (a *App) domReady(context.Context) {
+	if a.settingsOnly {
+		return
+	}
+	go func() {
+		// 等前端脚本完成事件绑定，避免启动瞬间的 quiz:show 没有被监听。
+		time.Sleep(250 * time.Millisecond)
+		if a.triggerQuiz() {
+			logging.Infof("启动时已立即弹出到期/过期复习组")
+		}
+	}()
+}
+
 func (a *App) shutdown(ctx context.Context) {
 	if !a.settingsOnly {
 		// 退出桌宠时一并清理托盘图标，并结束设置窗口进程。

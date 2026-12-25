@@ -159,18 +159,20 @@ func (s *Store) DeleteWord(word string) error {
 
 // WordItem 是单词列表项：词典信息 + 记忆卡状态（设置页展示用）。
 type WordItem struct {
-	Word        string   `json:"word"`
-	Phonetic    string   `json:"phonetic"`
-	Accepted    []string `json:"accepted"`
-	Pos         string   `json:"pos"`
-	Detail      string   `json:"detail"`
-	Translation string   `json:"translation"`
-	Definition  string   `json:"definition"`
-	Forms       string   `json:"forms"`
-	Tags        string   `json:"tags"`
-	DueAt       int64    `json:"dueAt"`   // 下次到期时间（Unix 秒），0 表示没有记忆卡
-	Mastery     int      `json:"mastery"` // 掌握程度 0-100
-	Stage       int      `json:"stage"`   // 艾宾浩斯阶段
+	Word              string   `json:"word"`
+	Phonetic          string   `json:"phonetic"`
+	Accepted          []string `json:"accepted"`
+	Pos               string   `json:"pos"`
+	Detail            string   `json:"detail"`
+	Translation       string   `json:"translation"`
+	Definition        string   `json:"definition"`
+	Forms             string   `json:"forms"`
+	Tags              string   `json:"tags"`
+	DueAt             int64    `json:"dueAt"`             // 下次到期时间（Unix 秒），0 表示没有记忆卡
+	Mastery           int      `json:"mastery"`           // 掌握程度 0-100
+	Stage             int      `json:"stage"`             // 艾宾浩斯阶段
+	MasteryLabel      string   `json:"masteryLabel"`      // 展示用掌握程度枚举
+	NextReviewDisplay int64    `json:"nextReviewDisplay"` // 展示用下次复习时间（与复习计划页一致）
 }
 
 func joinAccepted(a []string) string {

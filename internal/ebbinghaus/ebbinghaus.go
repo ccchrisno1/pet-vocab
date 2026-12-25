@@ -83,6 +83,7 @@ func NewCard(word string) *Card {
 
 // Review 根据本次回答的质量更新掌握程度，并按艾宾浩斯阶段安排下次复习。
 // quality: 5 完全正确，4 回答正确，3 意思接近，<=2 答错。
+// 答错时掌握程度降低，阶段退回上一阶段；已经是第一阶段时保持不变。
 func (c *Card) Review(quality int, now time.Time) *Card {
 	c.LastReview = now
 	if quality >= 3 {
@@ -107,7 +108,9 @@ func (c *Card) Review(quality int, now time.Time) *Card {
 		if c.Mastery < 0 {
 			c.Mastery = 0
 		}
-		c.Stage = 0
+		if c.Stage > 0 {
+			c.Stage--
+		}
 		c.Lapses++
 	}
 	c.DueAt = now.Add(IntervalAt(c.Stage))

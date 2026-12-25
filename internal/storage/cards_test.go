@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"fmt"
 	"path/filepath"
 	"reflect"
 	"testing"
@@ -22,57 +23,52 @@ func addTestCard(t *testing.T, st *Store, word string, due time.Time) {
 	}
 }
 
-func TestNextDueReviewGroupAllowsApproximateDueTimes(t *testing.T) {
+func TestReviewGroupsUsesTenMinuteWindowWithoutCardLimit(t *testing.T) {
 	st, err := Open(filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	now := time.Now()
+	now := time.Now().Truncate(time.Second)
 	addTestCard(t, st, "a", now.Add(-2*time.Minute))
 	addTestCard(t, st, "b", now.Add(-1*time.Minute))
 	addTestCard(t, st, "c", now.Add(5*time.Minute)) // 还没到期，但和最早到期的 a 大致匹配
 	addTestCard(t, st, "d", now.Add(30*time.Minute))
 
-	group, err := st.NextDueReviewGroup(now, 10*time.Minute, 10)
+	groups, err := st.ReviewGroups(10 * time.Minute)
 	if err != nil {
 		t.Fatal(err)
 	}
-	got := make([]string, 0, len(group))
-	for _, c := range group {
+	if len(groups) != 2 {
+		t.Fatalf("应划分为 2 组，得到 %d 组", len(groups))
+	}
+	got := make([]string, 0, len(groups[0].Cards))
+	for _, c := range groups[0].Cards {
 		got = append(got, c.Word)
 	}
 	if want := []string{"a", "b", "c"}; !reflect.DeepEqual(got, want) {
-		t.Fatalf("到期分组 = %v, want %v", got, want)
+		t.Fatalf("第一组单词 = %v, want %v", got, want)
+	}
+	if !groups[0].ScheduledAt.Equal(now.Add(-2*time.Minute)) || groups[1].Cards[0].Word != "d" {
+		t.Fatalf("统一时间或第二组不符合预期: %+v", groups)
 	}
 
-	limited, err := st.NextDueReviewGroup(now, 10*time.Minute, 2)
-	if err != nil || len(limited) != 2 || limited[0].Word != "a" || limited[1].Word != "b" {
-		t.Fatalf("数量限制后的分组不符合预期: %v err=%v", limited, err)
-	}
-}
-
-func TestNextUpcomingReviewGroup(t *testing.T) {
-	st, err := Open(filepath.Join(t.TempDir(), "test.db"))
+	// 同组超过 10 个单词时也不能截断。
+	st2, err := Open(filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer st.Close()
-	now := time.Now()
-	addTestCard(t, st, "a", now.Add(time.Hour))
-	addTestCard(t, st, "b", now.Add(time.Hour+5*time.Minute))
-	addTestCard(t, st, "c", now.Add(3*time.Hour))
-
-	group, err := st.NextUpcomingReviewGroup(10*time.Minute, 10)
+	defer st2.Close()
+	start := time.Now().Add(time.Hour).Truncate(time.Second)
+	for i := 0; i < 15; i++ {
+		addTestCard(t, st2, fmt.Sprintf("word%02d", i), start.Add(time.Duration(i)*30*time.Second))
+	}
+	large, err := st2.ReviewGroups(10 * time.Minute)
 	if err != nil {
 		t.Fatal(err)
 	}
-	got := make([]string, 0, len(group))
-	for _, c := range group {
-		got = append(got, c.Word)
-	}
-	if want := []string{"a", "b"}; !reflect.DeepEqual(got, want) {
-		t.Fatalf("最近的一组 = %v, want %v", got, want)
+	if len(large) != 1 || len(large[0].Cards) != 15 {
+		t.Fatalf("窗口内 15 个单词应全部在同一组，不设数量上限: %+v", large)
 	}
 }
 

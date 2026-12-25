@@ -19,6 +19,7 @@
       <nav class="settings__tabs" role="tablist" aria-label="设置分类">
         <button class="tab is-active" data-tab="plan" role="tab" aria-selected="true">复习计划</button>
         <button class="tab" data-tab="words" role="tab" aria-selected="false">单词库 <span class="tab__badge" id="wordCount">0</span></button>
+        <button class="tab" data-tab="app" role="tab" aria-selected="false">软件设置</button>
         <button class="tab" data-tab="about" role="tab" aria-selected="false">关于</button>
       </nav>
 
@@ -116,6 +117,37 @@
               <span id="wordPageNumber" class="pagination__page">第 1 / 1 页</span>
               <button id="btnNextPage" class="btn btn--soft btn--sm" type="button">下一页</button>
             </div>
+          </div>
+        </section>
+
+        <!-- 软件设置 -->
+        <section class="tab-panel hidden" data-panel="app" role="tabpanel">
+          <div class="app-settings">
+            <div class="settings-card">
+              <div class="settings-card__text">
+                <h3>开机自启</h3>
+                <p>登录 Windows 后自动启动桌宠，让它继续陪你复习。</p>
+              </div>
+              <label class="switch" aria-label="开机自启">
+                <input id="autoStartToggle" type="checkbox" disabled />
+                <span class="switch__track"><span class="switch__thumb"></span></span>
+              </label>
+            </div>
+            <div class="settings-card settings-card--disabled">
+              <div class="settings-card__text">
+                <h3>主题</h3>
+                <p>当前使用浅色主题，更多外观主题将在后续版本提供。</p>
+              </div>
+              <span class="settings-status">浅色</span>
+            </div>
+            <div class="settings-card settings-card--disabled">
+              <div class="settings-card__text">
+                <h3>版本更新</h3>
+                <p id="appVersionText">当前版本 0.1.0</p>
+              </div>
+              <button class="btn btn--soft btn--sm" type="button" disabled>检查更新</button>
+            </div>
+            <p class="app-settings__note">版本更新、主题等功能暂未实现，目前可以先设置开机自启。</p>
           </div>
         </section>
 

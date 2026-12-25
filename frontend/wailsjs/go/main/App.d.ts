@@ -6,6 +6,8 @@ import {scoring} from '../models';
 
 export function DeleteWord(arg1:string):Promise<void>;
 
+export function GetAppSettings():Promise<main.AppSettings>;
+
 export function GetReviewOverview():Promise<main.ReviewOverview>;
 
 export function GetWordDetail(arg1:string):Promise<string>;
@@ -29,6 +31,8 @@ export function QuizDismissed():Promise<void>;
 export function ResetWordsForRelearning(arg1:Array<string>):Promise<number>;
 
 export function SaveWordForm(arg1:main.WordForm):Promise<void>;
+
+export function SetAutoStart(arg1:boolean):Promise<void>;
 
 export function SetClickThrough(arg1:boolean):Promise<void>;
 

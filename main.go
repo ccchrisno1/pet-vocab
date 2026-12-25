@@ -78,6 +78,7 @@ func runPetWindow(assets fs.FS, app *App) {
 		WindowStartState: options.Normal,
 		Assets:           assets,
 		OnStartup:        app.startup,
+		OnDomReady:       app.domReady,
 		OnShutdown:       app.shutdown,
 		// Windows 专属：透明相关两个标志位
 		Windows: &windows.Options{

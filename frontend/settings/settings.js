@@ -1,5 +1,5 @@
 // ===== PetVocab 独立设置窗口逻辑 =====
-// 标签页：复习计划 / 单词库 / 关于
+// 标签页：复习计划 / 单词库 / 软件设置 / 关于
 // 复习计划显示内置自动节奏和整体进度；单词库支持搜索、按掌握程度筛选、分页和重新学习。
 
 const backend = window.go?.main?.App;
@@ -18,6 +18,8 @@ const reviewPetName     = document.getElementById('reviewPetName');
 const reviewTimeHelp    = document.getElementById('reviewTimeHelp');
 const reviewTimeTip     = document.getElementById('reviewTimeTip');
 const btnGoAbout        = document.getElementById('btnGoAbout');
+const autoStartToggle   = document.getElementById('autoStartToggle');
+const appVersionText    = document.getElementById('appVersionText');
 
 const wordSearch        = document.getElementById('wordSearch');
 const masteryFilter     = document.getElementById('masteryFilter');
@@ -105,19 +107,6 @@ function closeAllModals() {
   document.querySelectorAll('.modal').forEach((m) => m.classList.add('hidden'));
 }
 
-function formatDue(dueAt) {
-  if (!dueAt) return { text: '未排程', now: false };
-  const ms = dueAt * 1000;
-  const d = new Date(ms);
-  if (Number.isNaN(d.getTime())) return { text: '未排程', now: false };
-  if (ms <= Date.now()) return { text: '待复习', now: true };
-  const pad = (n) => String(n).padStart(2, '0');
-  const time = `${pad(d.getHours())}:${pad(d.getMinutes())}`;
-  const sameDay = d.toDateString() === new Date().toDateString();
-  const dateText = sameDay ? `今天 ${time}` : `${d.getMonth() + 1}/${d.getDate()} ${time}`;
-  return { text: dateText, now: false };
-}
-
 function formatNextReview(nextReviewAt) {
   if (!nextReviewAt) return '暂无';
   const ms = nextReviewAt * 1000;
@@ -185,6 +174,33 @@ async function refreshReviewOverview() {
   if (!backend) return;
   const overview = await backend.GetReviewOverview();
   renderReviewOverview(overview);
+}
+
+async function refreshAppSettings() {
+  if (!backend || !autoStartToggle) return;
+  const appSettings = await backend.GetAppSettings();
+  autoStartToggle.checked = !!(appSettings && appSettings.autoStart);
+  autoStartToggle.disabled = false;
+  const version = (appSettings && appSettings.version) || '0.1.0';
+  appVersionText.textContent = `当前版本 ${version}`;
+}
+
+if (autoStartToggle) {
+  autoStartToggle.addEventListener('change', async () => {
+    if (!backend) return;
+    const enabled = autoStartToggle.checked;
+    autoStartToggle.disabled = true;
+    try {
+      await backend.SetAutoStart(enabled);
+      showSettingsToast(enabled ? '已开启开机自启' : '已关闭开机自启');
+    } catch (err) {
+      autoStartToggle.checked = !enabled;
+      console.warn('设置开机自启失败', err);
+      showSettingsToast('开机自启设置失败：' + errorText(err), 'error');
+    } finally {
+      autoStartToggle.disabled = false;
+    }
+  });
 }
 
 let reviewTipTimer = null;
@@ -286,20 +302,17 @@ function renderWords() {
     tr.appendChild(wordTd);
 
     const mastery = masteryValue(item.mastery);
+    const masteryKey = mastery >= 100 ? 'full' : mastery >= 80 ? 'high' : mastery >= 40 ? 'mid' : mastery >= 1 ? 'low' : 'zero';
+    const masteryLabel = item.masteryLabel || {
+      zero: '未开始', low: '初步掌握', mid: '学习中', high: '熟悉', full: '已掌握',
+    }[masteryKey];
     const masteryTd = document.createElement('td');
-    const masteryWrap = makeEl('div', 'cell-mastery');
-    const bar = makeEl('div', 'mastery-bar');
-    const fill = makeEl('div', 'mastery-bar__fill');
-    if (mastery >= 80) fill.classList.add('mastery-bar__fill--high');
-    fill.style.width = `${mastery}%`;
-    bar.appendChild(fill);
-    masteryWrap.appendChild(bar);
-    masteryWrap.appendChild(makeEl('span', 'cell-mastery__value', `${mastery}%`));
-    masteryTd.appendChild(masteryWrap);
+    masteryTd.appendChild(makeEl('span', `mastery-level mastery-level--${masteryKey}`, masteryLabel));
     tr.appendChild(masteryTd);
 
-    const due = formatDue(item.dueAt);
-    tr.appendChild(makeEl('td', 'cell-due' + (due.now ? ' is-due' : ''), due.text));
+    const nextReviewDisplay = Number(item.nextReviewDisplay) || 0;
+    const nextIsDue = nextReviewDisplay > 0 && nextReviewDisplay * 1000 <= Date.now();
+    tr.appendChild(makeEl('td', 'cell-next-review' + (nextIsDue ? ' is-due' : ''), formatNextReview(nextReviewDisplay)));
 
     const actionTd = document.createElement('td');
     const actions = makeEl('div', 'row-actions');
@@ -735,11 +748,13 @@ async function refreshCurrentTab() {
   const activeTab = settings.querySelector('.tab.is-active');
   const name = activeTab ? activeTab.dataset.tab : 'plan';
   try {
-    if (name === 'plan') {
-      await refreshReviewOverview();
-    } else if (name === 'words') {
-      await refreshWordList();
-    }
+  if (name === 'plan') {
+    await refreshReviewOverview();
+  } else if (name === 'words') {
+    await refreshWordList();
+  } else if (name === 'app') {
+    await refreshAppSettings();
+  }
   } catch (err) {
     console.warn('刷新标签页数据失败', err);
     showSettingsToast('刷新失败：' + errorText(err), 'error');
@@ -758,6 +773,7 @@ settings.querySelectorAll('.tab').forEach((tab) => {
   try {
     await refreshReviewOverview();
     await refreshWordList();
+    await refreshAppSettings();
   } catch (err) {
     console.warn('加载设置数据失败', err);
     showSettingsToast('读取设置失败：' + errorText(err), 'error');

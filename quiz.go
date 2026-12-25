@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"time"
 
 	"pet-vocab/internal/ebbinghaus"
@@ -14,31 +15,34 @@ import (
 const (
 	// 下次复习时间相差不超过 10 分钟的单词视为同一组。
 	reviewGroupWindow = 10 * time.Minute
-	// 每组最多一起复习的单词数，避免一次弹出太多卡片。
-	reviewGroupLimit = 10
 	// 当前 Live2D 桌宠的名字，显示在设置页“带你复习的桌宠”里。
 	reviewPetName = "Haru"
 )
 
 // QuizPayload 推送给前端的一张复习卡。
 type QuizPayload struct {
-	Word        string `json:"word"`
-	Pos         string `json:"pos"`
-	Detail      string `json:"detail"`
-	Scope       string `json:"scope"`       // 本次提问的词性，例如“名词”或“形容词”
-	Index       int    `json:"index"`       // 当前是组内第几个单词（从 1 开始）
-	Total       int    `json:"total"`       // 当前组一共几个单词
-	PromptIndex int    `json:"promptIndex"` // 当前是这个词的第几个词性问题（从 1 开始）
-	PromptTotal int    `json:"promptTotal"` // 当前这个词一共要回答几个词性问题
+	Word           string `json:"word"`
+	Phonetic       string `json:"phonetic"`
+	Detail         string `json:"detail"`
+	Scope          string `json:"scope"`          // 本次提问的词性，例如“名词”或“形容词”
+	Index          int    `json:"index"`          // 当前是组内第几个单词（从 1 开始）
+	Total          int    `json:"total"`          // 当前组一共几个单词
+	PromptIndex    int    `json:"promptIndex"`    // 当前是这个词的第几个词性问题（从 1 开始）
+	PromptTotal    int    `json:"promptTotal"`    // 当前这个词一共要回答几个词性问题
+	Overdue        bool   `json:"overdue"`        // 当前批次是否为过期补复习
+	OverdueSeconds int64  `json:"overdueSeconds"` // 当前单词已经过期了多少秒
+	OverdueText    string `json:"overdueText"`    // 当前单词的过期时长展示文本
 }
 
 type quizSession struct {
-	cards       []*ebbinghaus.Card
-	index       int
-	prompts     []quizScope // 当前单词本次要依次回答的词性问题
-	promptIndex int
-	answered    bool
-	source      string
+	cards        []*ebbinghaus.Card
+	index        int
+	prompts      []quizScope // 当前单词本次要依次回答的词性问题
+	promptIndex  int
+	answered     bool
+	source       string
+	overdue      bool
+	overdueSince map[string]time.Time
 }
 
 // ReviewOverview 是设置页“复习计划”展示的内置节奏和整体进度。
@@ -93,9 +97,9 @@ func (a *App) emitCurrentQuiz(source string) bool {
 	if err != nil {
 		logging.Warnf("读取单词 %s 失败: %v", card.Word, err)
 	}
-	pos, detail := "", ""
+	phonetic, detail := "", ""
 	if entry != nil {
-		pos = entry.Pos
+		phonetic = entry.Phonetic
 		detail = entry.Detail
 	}
 	if needsPrompts {
@@ -121,24 +125,40 @@ func (a *App) emitCurrentQuiz(source string) bool {
 	prompt := a.session.prompts[a.session.promptIndex]
 	promptIndex := a.session.promptIndex + 1
 	promptTotal := len(a.session.prompts)
+	overdue := a.session.overdue
+	var overdueSince time.Time
+	if overdue {
+		overdueSince = a.session.overdueSince[card.Word]
+	}
 	a.mu.Unlock()
+	var overdueSeconds int64
+	overdueText := ""
+	if overdue && !overdueSince.IsZero() {
+		elapsed := time.Since(overdueSince)
+		if elapsed < 0 {
+			elapsed = 0
+		}
+		overdueSeconds = int64(elapsed / time.Second)
+		overdueText = formatOverdueDuration(elapsed)
+	}
 	if hwnd := platform.MainWindowHandle(); hwnd != 0 {
 		platform.ShowPetForQuiz(hwnd)
 	}
 	if a.ctx != nil {
 		runtime.EventsEmit(a.ctx, "quiz:show", QuizPayload{
-			Word: card.Word, Pos: pos, Detail: detail, Scope: prompt.Label,
+			Word: card.Word, Phonetic: phonetic, Detail: detail, Scope: prompt.Label,
 			Index: index, Total: total, PromptIndex: promptIndex, PromptTotal: promptTotal,
+			Overdue: overdue, OverdueSeconds: overdueSeconds, OverdueText: overdueText,
 		})
 	}
-	logging.Infof("%s: 弹出第 %d/%d 个单词 %s（提问范围：%s，词性问题 %d/%d）",
-		source, index, total, card.Word, prompt.Label, promptIndex, promptTotal)
+	logging.Infof("%s: 弹出第 %d/%d 个单词 %s（提问范围：%s，词性问题 %d/%d，过期=%v）",
+		source, index, total, card.Word, prompt.Label, promptIndex, promptTotal, overdue)
 	return true
 }
 
-// showQuizGroup 把一组单词设为当前复习内容，并弹出第一张卡。
-func (a *App) showQuizGroup(cards []*ebbinghaus.Card, source string) bool {
-	if a.store == nil || len(cards) == 0 {
+// showReviewBatch 把一次复习批次设为当前复习内容，并弹出第一张卡。
+func (a *App) showReviewBatch(batch *reviewBatch, source string) bool {
+	if a.store == nil || batch == nil || len(batch.cards) == 0 {
 		return false
 	}
 	a.mu.Lock()
@@ -150,33 +170,44 @@ func (a *App) showQuizGroup(cards []*ebbinghaus.Card, source string) bool {
 		}
 		return false
 	}
-	a.session = &quizSession{cards: cards, source: source}
+	a.session = &quizSession{
+		cards:        batch.cards,
+		source:       source,
+		overdue:      batch.overdue,
+		overdueSince: batch.overdueSince,
+	}
 	a.mu.Unlock()
 	return a.emitCurrentQuiz(source)
 }
 
-// triggerQuiz 是定时调度器的回调：按下次复习时间找一组到期单词。
+// triggerQuiz 是定时调度器的回调：优先立即复习所有已过期组，其次复习到点的普通组。
 func (a *App) triggerQuiz() bool {
-	if a.store == nil {
+	if a.store == nil || a.currentCard() != nil {
 		return false
 	}
-	if a.currentCard() != nil {
-		return false
-	}
-	cards, err := a.store.NextDueReviewGroup(time.Now(), reviewGroupWindow, reviewGroupLimit)
+	now := time.Now()
+	plan, err := a.buildReviewPlan(now)
 	if err != nil {
-		logging.Warnf("查询到期复习组失败: %v", err)
+		logging.Warnf("查询复习分组失败: %v", err)
 		return false
 	}
-	if len(cards) == 0 {
+	batch := plan.nextBatch()
+	if batch == nil {
 		logging.Debugf("暂无到期复习组")
 		return false
 	}
-	return a.showQuizGroup(cards, "到点复习")
+	if !batch.overdue && batch.scheduledAt.After(now) {
+		return false
+	}
+	if batch.overdue {
+		logging.Infof("发现 %d 个过期单词，合并过期组立即复习", len(batch.cards))
+		return a.showReviewBatch(batch, "过期单词复习")
+	}
+	return a.showReviewBatch(batch, "到点复习")
 }
 
 // StartReview 手动开始复习（桌宠右键菜单或托盘菜单的“开始复习”）。
-// 优先选择到期的一组；如果没有到期词，会提前复习最近将要到期的一组。
+// 有已过期组时立即补复习；否则优先到期组，没有到期词时提前复习最近的一组。
 func (a *App) StartReview() bool {
 	if a.settingsOnly || a.store == nil {
 		return false
@@ -188,28 +219,28 @@ func (a *App) StartReview() bool {
 		return false
 	}
 
-	cards, err := a.store.NextDueReviewGroup(time.Now(), reviewGroupWindow, reviewGroupLimit)
+	now := time.Now()
+	plan, err := a.buildReviewPlan(now)
 	if err != nil {
-		logging.Warnf("查询到期复习组失败: %v", err)
+		logging.Warnf("查询复习分组失败: %v", err)
 		return false
 	}
-	if len(cards) > 0 {
-		return a.showQuizGroup(cards, "开始复习")
-	}
-
-	cards, err = a.store.NextUpcomingReviewGroup(reviewGroupWindow, reviewGroupLimit)
-	if err != nil {
-		logging.Warnf("查询待复习组失败: %v", err)
-		return false
-	}
-	if len(cards) == 0 {
+	batch := plan.nextBatch()
+	if batch == nil {
 		if a.ctx != nil {
 			runtime.EventsEmit(a.ctx, "pet:notice", "单词列表还是空的，先去添加单词吧")
 		}
 		return false
 	}
-	logging.Infof("开始复习: 暂无到期单词，提前复习最近的一组（%d 个）", len(cards))
-	return a.showQuizGroup(cards, "开始复习（提前）")
+	if batch.overdue {
+		logging.Infof("开始复习: 发现 %d 个过期单词，立即复习", len(batch.cards))
+		return a.showReviewBatch(batch, "开始复习（过期）")
+	}
+	if batch.scheduledAt.After(now) {
+		logging.Infof("开始复习: 暂无到期单词，提前复习最近的一组（%d 个）", len(batch.cards))
+		return a.showReviewBatch(batch, "开始复习（提前）")
+	}
+	return a.showReviewBatch(batch, "开始复习")
 }
 
 // NextQuizWord 前端的答对反馈播放完后调用：切到组内下一个单词。
@@ -395,19 +426,42 @@ func (a *App) GetReviewOverview() (ReviewOverview, error) {
 
 	// “待复习单词数”表示下一组需要复习的单词数（与桌宠实际弹出的分组一致），
 	// 不是所有已经逾期单词的总数。
-	group, err := a.store.NextDueReviewGroup(now, reviewGroupWindow, reviewGroupLimit)
+	plan, err := a.buildReviewPlan(now)
 	if err != nil {
 		return overview, err
 	}
-	if len(group) == 0 {
-		group, err = a.store.NextUpcomingReviewGroup(reviewGroupWindow, reviewGroupLimit)
-		if err != nil {
-			return overview, err
+	if batch := plan.nextBatch(); batch != nil {
+		if batch.overdue {
+			overview.NextReviewAt = now.Unix()
+		} else {
+			overview.NextReviewAt = batch.scheduledAt.Unix()
 		}
-	}
-	if len(group) > 0 {
-		overview.NextReviewAt = group[0].DueAt.Unix()
-		overview.DueWords = len(group)
+		overview.DueWords = len(batch.cards)
 	}
 	return overview, nil
+}
+
+// formatOverdueDuration 把过期时长格式化成答题卡上的简短中文。
+func formatOverdueDuration(d time.Duration) string {
+	if d < time.Minute {
+		return "不到 1 分钟"
+	}
+	minutes := int(d / time.Minute)
+	if minutes < 60 {
+		return fmt.Sprintf("%d 分钟", minutes)
+	}
+	hours := minutes / 60
+	remainMinutes := minutes % 60
+	if hours < 24 {
+		if remainMinutes > 0 {
+			return fmt.Sprintf("%d 小时 %d 分钟", hours, remainMinutes)
+		}
+		return fmt.Sprintf("%d 小时", hours)
+	}
+	days := hours / 24
+	remainHours := hours % 24
+	if remainHours > 0 {
+		return fmt.Sprintf("%d 天 %d 小时", days, remainHours)
+	}
+	return fmt.Sprintf("%d 天", days)
 }

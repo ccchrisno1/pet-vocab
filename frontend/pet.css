@@ -103,7 +103,60 @@ html, body {
 
 .quiz-card__head { display: flex; align-items: baseline; gap: 8px; margin-bottom: 10px; }
 .quiz-card__word { font-size: 22px; font-weight: 700; color: #2c3e50; }
-.quiz-card__pos  { font-size: 12px; color: #95a5a6; }
+.quiz-card__phonetic-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 24px;
+  margin: -5px 0 8px;
+}
+.quiz-card__phonetic {
+  margin: 0;
+  color: #7f8c8d;
+  font-size: 12px;
+  line-height: 1.4;
+  word-break: break-word;
+}
+.quiz-card__overdue {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0 0 8px;
+  padding: 5px 8px;
+  border-radius: 8px;
+  background: #fff4e6;
+  color: #b35c00;
+  font-size: 11px;
+  line-height: 1.5;
+}
+.quiz-card__overdue strong { font-weight: 700; }
+.quiz-card__speak {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  align-self: center;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border: none;
+  border-radius: 50%;
+  background: #eef5fb;
+  color: #2980b9;
+  cursor: pointer;
+}
+.quiz-card__speak:hover { background: #d9ecfd; color: #2478b3; }
+.quiz-card__speak:focus-visible { outline: 2px solid #a9d6f5; outline-offset: 1px; }
+.quiz-card__speak svg {
+  display: block;
+  width: 15px;
+  height: 15px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
 .quiz-card__progress {
   margin-left: auto;
   padding: 2px 7px;

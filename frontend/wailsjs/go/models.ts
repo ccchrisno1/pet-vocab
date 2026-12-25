@@ -19,6 +19,20 @@ export namespace ebbinghaus {
 
 export namespace main {
 	
+	export class AppSettings {
+	    version: string;
+	    autoStart: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new AppSettings(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.version = source["version"];
+	        this.autoStart = source["autoStart"];
+	    }
+	}
 	export class ReviewOverview {
 	    stages: ebbinghaus.StageInfo[];
 	    totalWords: number;
@@ -94,6 +108,7 @@ export namespace scoring {
 	    matched: string;
 	    userInput: string;
 	    normalized: string;
+	    matchType: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new Result(source);
@@ -106,6 +121,7 @@ export namespace scoring {
 	        this.matched = source["matched"];
 	        this.userInput = source["userInput"];
 	        this.normalized = source["normalized"];
+	        this.matchType = source["matchType"];
 	    }
 	}
 
@@ -154,6 +170,8 @@ export namespace storage {
 	    dueAt: number;
 	    mastery: number;
 	    stage: number;
+	    masteryLabel: string;
+	    nextReviewDisplay: number;
 	
 	    static createFrom(source: any = {}) {
 	        return new WordItem(source);
@@ -173,6 +191,8 @@ export namespace storage {
 	        this.dueAt = source["dueAt"];
 	        this.mastery = source["mastery"];
 	        this.stage = source["stage"];
+	        this.masteryLabel = source["masteryLabel"];
+	        this.nextReviewDisplay = source["nextReviewDisplay"];
 	    }
 	}
 	export class WordPage {

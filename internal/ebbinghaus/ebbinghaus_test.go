@@ -50,8 +50,14 @@ func TestReviewUpdatesMasteryAndInterval(t *testing.T) {
 
 	now = now.Add(24 * time.Hour)
 	card.Review(1, now)
-	if card.Mastery != 8 || card.Stage != 0 || card.Lapses != 1 || !card.DueAt.Equal(now.Add(20*time.Minute)) {
-		t.Fatalf("答错后应回到第一阶段并降低掌握程度: %+v", card)
+	if card.Mastery != 8 || card.Stage != 1 || card.Lapses != 1 || !card.DueAt.Equal(now.Add(time.Hour)) {
+		t.Fatalf("答错后应退回上一阶段并降低掌握程度: %+v", card)
+	}
+	// 已经在第一阶段时继续答错，不应退成负数。
+	card.Stage = 0
+	card.Review(1, now)
+	if card.Stage != 0 {
+		t.Fatalf("第一阶段答错后 stage 仍应为 0: %+v", card)
 	}
 }
 

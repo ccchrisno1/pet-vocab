@@ -27,7 +27,24 @@ func NormalizeWordPageSize(pageSize int) int {
 	}
 }
 
+// MasteryLabel 返回掌握程度的展示枚举。
+func MasteryLabel(mastery int) string {
+	switch {
+	case mastery <= 0:
+		return "未开始"
+	case mastery < 40:
+		return "初步掌握"
+	case mastery < 80:
+		return "学习中"
+	case mastery < 100:
+		return "熟悉"
+	default:
+		return "已掌握"
+	}
+}
+
 // ListWordsPage 返回全局单词列表（不再区分词库），支持搜索、掌握程度筛选和分页。
+// 列表按下一次复习时间正序排列。
 // masteryFilter 取值：all、zero（0%）、low（1-39%）、mid（40-79%）、high（80-99%）、full（100%）。
 func (s *Store) ListWordsPage(search, masteryFilter string, page, pageSize int) (WordPage, error) {
 	pageSize = NormalizeWordPageSize(pageSize)
@@ -81,7 +98,7 @@ func (s *Store) ListWordsPage(search, masteryFilter string, page, pageSize int) 
 		   FROM dictionary d
 		   LEFT JOIN cards c ON c.word = d.word
 		  WHERE `+whereSQL+`
-		  ORDER BY d.word COLLATE NOCASE ASC, d.word ASC
+		  ORDER BY COALESCE(c.due_at, 0) ASC, d.word COLLATE NOCASE ASC, d.word ASC
 		  LIMIT ? OFFSET ?`, queryArgs...)
 	if err != nil {
 		return WordPage{}, err
@@ -98,6 +115,7 @@ func (s *Store) ListWordsPage(search, masteryFilter string, page, pageSize int) 
 			return WordPage{}, err
 		}
 		item.Accepted = splitAccepted(accepted)
+		item.MasteryLabel = MasteryLabel(item.Mastery)
 		items = append(items, item)
 	}
 	if err := rows.Err(); err != nil {

@@ -85,6 +85,9 @@ func TestQuizLoop(t *testing.T) {
 	if !a.triggerQuiz() {
 		t.Fatal("到期的单词应能触发复习")
 	}
+	if a.session == nil || a.session.overdue {
+		t.Fatal("刚到期、仍在调度宽限期内的普通组不应标记为过期")
+	}
 	if card := a.currentCard(); card == nil || card.Word != "apple" {
 		t.Fatalf("当前待答卡不符合预期: %+v", card)
 	}
@@ -126,7 +129,7 @@ func TestQuizLoop(t *testing.T) {
 	}
 }
 
-func TestWrongAnswerResetsStageAndLowersMastery(t *testing.T) {
+func TestWrongAnswerFallsBackOneStageAndLowersMastery(t *testing.T) {
 	a, _ := newTestApp(t)
 	addTestWord(t, a, "apple", "苹果")
 	setCardProgress(t, a.store, "apple", 60, 3, time.Now().Add(-time.Second))
@@ -137,11 +140,11 @@ func TestWrongAnswerResetsStageAndLowersMastery(t *testing.T) {
 		t.Fatal("错误答案不应判对")
 	}
 	card, _ := a.store.GetCard("apple")
-	if card.Mastery != 40 || card.Stage != 0 || card.Lapses != 1 {
-		t.Fatalf("答错后应降低掌握程度并回到第一阶段: %+v", card)
+	if card.Mastery != 40 || card.Stage != 2 || card.Lapses != 1 {
+		t.Fatalf("答错后应降低掌握程度并退回上一阶段: %+v", card)
 	}
-	if wait := time.Until(card.DueAt); wait < 19*time.Minute || wait > 21*time.Minute {
-		t.Fatalf("答错后应在 20 分钟后重考: due=%v", card.DueAt)
+	if wait := time.Until(card.DueAt); wait < 23*time.Hour || wait > 25*time.Hour {
+		t.Fatalf("退回第 3 阶段后应约 1 天后重考: due=%v", card.DueAt)
 	}
 	a.NextQuizWord()
 }
@@ -169,6 +172,93 @@ func TestReviewGroupUsesApproximateDueTimes(t *testing.T) {
 	}
 	if strings.Join(got, ",") != "a,b,c" {
 		t.Fatalf("大致匹配的下次复习时间应归为一组，得到 %v", got)
+	}
+}
+
+func TestOverdueGroupsMergeIntoOneImmediateBatch(t *testing.T) {
+	a, _ := newTestApp(t)
+	for _, word := range []string{"oldest", "middle", "recent", "future-a", "future-b", "future-c"} {
+		addTestWord(t, a, word, word+"的释义")
+	}
+	now := time.Now().Truncate(time.Second)
+	setCardDue(t, a.store, "oldest", now.Add(-72*time.Hour))
+	setCardDue(t, a.store, "middle", now.Add(-2*time.Hour))
+	setCardDue(t, a.store, "recent", now.Add(-10*time.Minute))
+	setCardDue(t, a.store, "future-a", now.Add(time.Hour))
+	setCardDue(t, a.store, "future-b", now.Add(time.Hour+5*time.Minute))
+	setCardDue(t, a.store, "future-c", now.Add(3*time.Hour))
+
+	plan, err := a.buildReviewPlan(now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan.overdue == nil || len(plan.overdue.cards) != 3 {
+		t.Fatalf("三个不同时间的过期组应合并为一个过期批次: %+v", plan.overdue)
+	}
+	gotOverdue := make([]string, 0, len(plan.overdue.cards))
+	for _, card := range plan.overdue.cards {
+		gotOverdue = append(gotOverdue, card.Word)
+	}
+	if strings.Join(gotOverdue, ",") != "oldest,middle,recent" {
+		t.Fatalf("过期批次应按到期时间排序: %v", gotOverdue)
+	}
+	if !plan.overdue.overdue || !plan.overdue.overdueSince["oldest"].Equal(now.Add(-72*time.Hour)) ||
+		!plan.overdue.overdueSince["recent"].Equal(now.Add(-10*time.Minute)) {
+		t.Fatalf("过期批次应保留每个单词原组的统一时间用于计算过期时长: %+v", plan.overdue)
+	}
+	if len(plan.upcoming) != 2 || len(plan.upcoming[0].cards) != 2 ||
+		!plan.upcoming[0].scheduledAt.Equal(now.Add(time.Hour)) ||
+		!plan.upcoming[1].scheduledAt.Equal(now.Add(3*time.Hour)) {
+		t.Fatalf("未过期单词仍应按 10 分钟窗口分组: %+v", plan.upcoming)
+	}
+
+	page, err := a.ListWordsPage("", "all", 1, 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	display := map[string]int64{}
+	for _, item := range page.Items {
+		display[item.Word] = item.NextReviewDisplay
+	}
+	if display["oldest"] != display["middle"] || display["middle"] != display["recent"] ||
+		display["oldest"] < now.Unix() || display["oldest"] > time.Now().Unix() {
+		t.Fatalf("合并后的过期组应统一显示为现在: %+v", display)
+	}
+	if display["future-a"] != now.Add(time.Hour).Unix() || display["future-b"] != now.Add(time.Hour).Unix() ||
+		display["future-c"] != now.Add(3*time.Hour).Unix() {
+		t.Fatalf("未来单词应显示各自所在组的统一时间: %+v", display)
+	}
+
+	overview, err := a.GetReviewOverview()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if overview.DueWords != 3 || overview.NextReviewAt < now.Unix() || overview.NextReviewAt > time.Now().Unix() {
+		t.Fatalf("复习计划应显示下一个过期批次的单词数和现在时间: %+v", overview)
+	}
+
+	if !a.triggerQuiz() || a.session == nil || !a.session.overdue || len(a.session.cards) != 3 {
+		t.Fatalf("应立刻弹出合并后的过期答题卡: %+v", a.session)
+	}
+	if card := a.currentCard(); card == nil || card.Word != "oldest" {
+		t.Fatalf("过期批次第一张卡应为最早到期的单词: %+v", card)
+	}
+}
+
+func TestFormatOverdueDuration(t *testing.T) {
+	cases := []struct {
+		d    time.Duration
+		want string
+	}{
+		{30 * time.Second, "不到 1 分钟"},
+		{5 * time.Minute, "5 分钟"},
+		{75 * time.Minute, "1 小时 15 分钟"},
+		{49 * time.Hour, "2 天 1 小时"},
+	}
+	for _, c := range cases {
+		if got := formatOverdueDuration(c.d); got != c.want {
+			t.Fatalf("formatOverdueDuration(%v) = %q, want %q", c.d, got, c.want)
+		}
 	}
 }
 
@@ -674,8 +764,8 @@ func TestReviewOverviewCountsNextReviewGroup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if overview.DueWords != 2 || overview.NextReviewAt != now.Add(-2*time.Minute).Unix() {
-		t.Fatalf("待复习数量应是下一组的两词，而不是全部逾期/未来单词: %+v", overview)
+	if overview.DueWords != 2 || overview.NextReviewAt < now.Unix() || overview.NextReviewAt > time.Now().Unix() {
+		t.Fatalf("过期组应合并立即复习并计为待复习数量: %+v", overview)
 	}
 
 	// 没有到期词时，预览下一组即将到期的单词数。
@@ -739,12 +829,14 @@ func TestWordListPaginationAndMasteryFilters(t *testing.T) {
 		t.Fatalf("非法每页数量应回退为 50: size=%d err=%v", fallback.PageSize, err)
 	}
 
-	filters := []struct{ key, word string }{
-		{"low", "low"}, {"mid", "mid"}, {"high", "high"}, {"full", "full"},
+	filters := []struct{ key, word, label string }{
+		{"low", "low", "初步掌握"}, {"mid", "mid", "学习中"},
+		{"high", "high", "熟悉"}, {"full", "full", "已掌握"},
 	}
 	for _, tc := range filters {
 		got, err := a.ListWordsPage("", tc.key, 1, 50)
-		if err != nil || got.Total != 1 || len(got.Items) != 1 || got.Items[0].Word != tc.word {
+		if err != nil || got.Total != 1 || len(got.Items) != 1 || got.Items[0].Word != tc.word ||
+			got.Items[0].MasteryLabel != tc.label {
 			t.Fatalf("掌握程度筛选 %s 不符合预期: total=%d items=%+v err=%v", tc.key, got.Total, got.Items, err)
 		}
 	}
@@ -752,9 +844,56 @@ func TestWordListPaginationAndMasteryFilters(t *testing.T) {
 	if err != nil || zeroPage.Total != 56 { // zero 词 + 55 个未复习单词
 		t.Fatalf("未开始筛选数量 = %d, want 56 (err=%v)", zeroPage.Total, err)
 	}
+	if len(zeroPage.Items) == 0 || zeroPage.Items[0].MasteryLabel != "未开始" {
+		t.Fatalf("未开始筛选应使用展示枚举: %+v", zeroPage.Items)
+	}
 	search, err := a.ListWordsPage("word05", "all", 1, 50)
 	if err != nil || search.Total != 5 {
 		t.Fatalf("搜索匹配数量 = %d, want 5 (err=%v)", search.Total, err)
+	}
+}
+
+func TestWordListSortsByDueAndUsesDisplayFields(t *testing.T) {
+	a, _ := newTestApp(t)
+	for _, word := range []string{"early", "middle", "late"} {
+		addTestWord(t, a, word, word+"的释义")
+	}
+	now := time.Now().Truncate(time.Second)
+	setCardProgress(t, a.store, "late", 100, 8, now.Add(3*time.Hour))
+	setCardProgress(t, a.store, "early", 0, 0, now.Add(time.Hour))
+	setCardProgress(t, a.store, "middle", 60, 3, now.Add(time.Hour+5*time.Minute))
+
+	page, err := a.ListWordsPage("", "all", 1, 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(page.Items) != 3 || page.Items[0].Word != "early" || page.Items[1].Word != "middle" || page.Items[2].Word != "late" {
+		t.Fatalf("单词列表应按下次复习时间正序排列: %+v", page.Items)
+	}
+	wantLabels := []string{"未开始", "学习中", "已掌握"}
+	wantMastery := []int{0, 60, 100}
+	wantDue := []time.Time{now.Add(time.Hour), now.Add(time.Hour + 5*time.Minute), now.Add(3 * time.Hour)}
+	for i, item := range page.Items {
+		if item.Mastery != wantMastery[i] || item.MasteryLabel != wantLabels[i] {
+			t.Fatalf("第 %d 个单词的掌握程度/展示枚举不符合预期: %+v", i, item)
+		}
+		if item.DueAt != wantDue[i].Unix() {
+			t.Fatalf("原始 dueAt 应保留用于排序计算: got=%d want=%d", item.DueAt, wantDue[i].Unix())
+		}
+	}
+
+	overview, err := a.GetReviewOverview()
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantDisplay := []int64{now.Add(time.Hour).Unix(), now.Add(time.Hour).Unix(), now.Add(3 * time.Hour).Unix()}
+	for i, item := range page.Items {
+		if item.NextReviewDisplay != wantDisplay[i] {
+			t.Fatalf("第 %d 个单词应显示所在组的统一时间: got=%d want=%d", i, item.NextReviewDisplay, wantDisplay[i])
+		}
+	}
+	if overview.NextReviewAt != wantDisplay[0] || overview.DueWords != 2 {
+		t.Fatalf("复习计划应显示最早一组的统一时间和组内数量: %+v", overview)
 	}
 }
 
@@ -791,6 +930,17 @@ func TestResetWordsForRelearning(t *testing.T) {
 	}
 	if a.currentCard() != nil || a.session != nil {
 		t.Fatal("重置正在复习的单词后应取消当前复习组")
+	}
+}
+
+func TestAppSettingsExposeVersion(t *testing.T) {
+	a, _ := newTestApp(t)
+	settings, err := a.GetAppSettings()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if settings.Version != appVersion {
+		t.Fatalf("版本号 = %q, want %q", settings.Version, appVersion)
 	}
 }
 
