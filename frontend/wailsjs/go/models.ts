@@ -22,6 +22,8 @@ export namespace main {
 	export class AppSettings {
 	    version: string;
 	    autoStart: boolean;
+	    doNotDisturb: boolean;
+	    gameDetected: boolean;
 	
 	    static createFrom(source: any = {}) {
 	        return new AppSettings(source);
@@ -31,6 +33,8 @@ export namespace main {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.version = source["version"];
 	        this.autoStart = source["autoStart"];
+	        this.doNotDisturb = source["doNotDisturb"];
+	        this.gameDetected = source["gameDetected"];
 	    }
 	}
 	export class ReviewOverview {

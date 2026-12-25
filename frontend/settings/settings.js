@@ -19,6 +19,8 @@ const reviewTimeHelp    = document.getElementById('reviewTimeHelp');
 const reviewTimeTip     = document.getElementById('reviewTimeTip');
 const btnGoAbout        = document.getElementById('btnGoAbout');
 const autoStartToggle   = document.getElementById('autoStartToggle');
+const doNotDisturbToggle= document.getElementById('doNotDisturbToggle');
+const dndDescription    = document.getElementById('dndDescription');
 const appVersionText    = document.getElementById('appVersionText');
 
 const wordSearch        = document.getElementById('wordSearch');
@@ -64,6 +66,8 @@ let activeDictTab = 'translation';
 let editingDictField = null;
 let lookupSeq = 0;
 let lookupTimer = null;
+let dndGameDetected = false;
+let dndSaving = false;
 
 // ===== 通用工具 =====
 function errorText(err) {
@@ -177,10 +181,22 @@ async function refreshReviewOverview() {
 }
 
 async function refreshAppSettings() {
-  if (!backend || !autoStartToggle) return;
+  if (!backend) return;
   const appSettings = await backend.GetAppSettings();
-  autoStartToggle.checked = !!(appSettings && appSettings.autoStart);
-  autoStartToggle.disabled = false;
+  if (autoStartToggle) {
+    autoStartToggle.checked = !!(appSettings && appSettings.autoStart);
+    autoStartToggle.disabled = false;
+  }
+  if (doNotDisturbToggle) {
+    dndGameDetected = !!(appSettings && appSettings.gameDetected);
+    doNotDisturbToggle.checked = !!(appSettings && appSettings.doNotDisturb);
+    doNotDisturbToggle.disabled = dndGameDetected || dndSaving;
+    if (dndDescription) {
+      dndDescription.textContent = dndGameDetected
+        ? '检测到游戏正在运行，已自动开启勿扰模式。'
+        : '开启后，鼠标移到屏幕边缘时桌宠不会滑出，也不会主动提问。';
+    }
+  }
   const version = (appSettings && appSettings.version) || '0.1.0';
   appVersionText.textContent = `当前版本 ${version}`;
 }
@@ -199,6 +215,27 @@ if (autoStartToggle) {
       showSettingsToast('开机自启设置失败：' + errorText(err), 'error');
     } finally {
       autoStartToggle.disabled = false;
+    }
+  });
+}
+
+if (doNotDisturbToggle) {
+  doNotDisturbToggle.addEventListener('change', async () => {
+    if (!backend) return;
+    const enabled = doNotDisturbToggle.checked;
+    dndSaving = true;
+    doNotDisturbToggle.disabled = true;
+    try {
+      await backend.SetDoNotDisturb(enabled);
+      showSettingsToast(enabled ? '已开启勿扰模式' : '已关闭勿扰模式');
+      await refreshAppSettings();
+    } catch (err) {
+      doNotDisturbToggle.checked = !enabled;
+      console.warn('设置勿扰模式失败', err);
+      showSettingsToast('勿扰模式设置失败：' + errorText(err), 'error');
+    } finally {
+      dndSaving = false;
+      doNotDisturbToggle.disabled = dndGameDetected;
     }
   });
 }
@@ -767,6 +804,17 @@ settings.querySelectorAll('.tab').forEach((tab) => {
     await refreshCurrentTab();
   });
 });
+
+// 软件设置页打开期间定时刷新游戏检测状态，让自动勿扰的作用和原因及时展示。
+setInterval(async () => {
+  const activeTab = settings.querySelector('.tab.is-active');
+  if (!activeTab || activeTab.dataset.tab !== 'app' || dndSaving) return;
+  try {
+    await refreshAppSettings();
+  } catch (err) {
+    console.warn('刷新软件设置失败', err);
+  }
+}, 3000);
 
 // ===== 初始加载 =====
 (async function init() {

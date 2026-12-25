@@ -3,6 +3,7 @@
 package platform
 
 import (
+	"sync"
 	"syscall"
 	"unsafe"
 )
@@ -22,7 +23,24 @@ const (
 	tpmReturnCmd     = 0x0100
 	wmNull           = 0x0000
 	wmPetContextMenu = 0x8001
+	mfGrayed         = 0x00000001
+	mfChecked        = 0x00000008
+	mfSeparator      = 0x00000800
 )
+
+var (
+	menuStateMu      sync.Mutex
+	menuDNDActive    bool
+	menuGameDetected bool
+)
+
+// SetDNDMenuState 更新原生菜单里的勿扰模式和自动勿扰提示。
+func SetDNDMenuState(active, gameDetected bool) {
+	menuStateMu.Lock()
+	menuDNDActive = active
+	menuGameDetected = gameDetected
+	menuStateMu.Unlock()
+}
 
 // ShowPetContextMenu 在鼠标位置弹出桌宠原生右键菜单，返回选中的命令 id，取消返回 0。
 // TrackPopupMenu 必须在窗口所属 UI 线程上运行，因此通过 SendMessage 让窗口过程执行并等待结果。
@@ -42,20 +60,45 @@ func showPetContextMenuOnUIThread(hwnd uintptr) int {
 	}
 	defer procDestroyMenu.Call(menu)
 
-	labels := []struct {
-		id   uintptr
-		text string
-	}{
-		{PetMenuStartReview, "开始复习"},
-		{PetMenuSettings, "设置"},
-		{PetMenuExit, "退出"},
+	menuStateMu.Lock()
+	dndActive, gameDetected := menuDNDActive, menuGameDetected
+	menuStateMu.Unlock()
+
+	dndLabel := "勿扰模式"
+	dndFlags := uintptr(mfString)
+	if dndActive {
+		dndFlags |= mfChecked
+	}
+	if gameDetected {
+		dndLabel = "勿扰模式（检测到游戏）"
+		dndFlags |= mfGrayed
+	}
+	type menuItem struct {
+		id    uintptr
+		text  string
+		flags uintptr
+	}
+	startFlags := uintptr(mfString)
+	if dndActive {
+		startFlags |= mfGrayed
+	}
+	labels := []menuItem{
+		{PetMenuStartReview, "开始复习", startFlags},
+		{PetMenuToggleDND, dndLabel, dndFlags},
+		{0, "", mfSeparator},
+		{PetMenuSettings, "设置", mfString},
+		{PetMenuExit, "退出", mfString},
 	}
 	for _, item := range labels {
+		if item.flags&mfSeparator != 0 {
+			procAppendMenuW.Call(menu, mfSeparator, 0, 0)
+			continue
+		}
 		label, err := syscall.UTF16PtrFromString(item.text)
 		if err != nil {
 			return 0
 		}
-		procAppendMenuW.Call(menu, mfString, item.id, uintptr(unsafe.Pointer(label)))
+		procAppendMenuW.Call(menu, item.flags, item.id, uintptr(unsafe.Pointer(label)))
 	}
 
 	var pt point

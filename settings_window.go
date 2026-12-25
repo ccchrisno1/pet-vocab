@@ -45,6 +45,8 @@ func (a *App) handlePetMenuCommand(cmd int) {
 	switch cmd {
 	case platform.PetMenuStartReview:
 		a.StartReview()
+	case platform.PetMenuToggleDND:
+		a.toggleDoNotDisturb()
 	case platform.PetMenuSettings:
 		if err := a.OpenSettings(); err != nil {
 			logging.Errorf("打开设置窗口失败: %v", err)

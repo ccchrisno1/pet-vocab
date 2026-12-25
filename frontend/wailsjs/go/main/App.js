@@ -66,6 +66,10 @@ export function SetClickThrough(arg1) {
   return window['go']['main']['App']['SetClickThrough'](arg1);
 }
 
+export function SetDoNotDisturb(arg1) {
+  return window['go']['main']['App']['SetDoNotDisturb'](arg1);
+}
+
 export function SkipCurrent() {
   return window['go']['main']['App']['SkipCurrent']();
 }

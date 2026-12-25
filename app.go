@@ -33,14 +33,18 @@ const (
 
 // App 是 Wails 后端主结构，所有方法都会暴露给前端调用。
 type App struct {
-	ctx       context.Context
-	store     *storage.Store
-	scheduler *scheduler.Scheduler
-	mu        sync.Mutex
-	session   *quizSession // 当前正在复习的一组单词
-	dataDir   string
-	dictMu    sync.Mutex
-	dict      *ecdict.Dictionary
+	ctx         context.Context
+	store       *storage.Store
+	scheduler   *scheduler.Scheduler
+	mu          sync.Mutex
+	session     *quizSession // 当前正在复习的一组单词
+	dataDir     string
+	dictMu      sync.Mutex
+	dict        *ecdict.Dictionary
+	dndMu       sync.Mutex
+	manualDND   bool
+	gameRunning bool
+	dndActive   bool
 
 	// 设置窗口是一个独立进程（同一个 exe 以设置模式启动），避免和桌宠共用
 	// 透明置顶窗口。以下字段只用于桌宠进程里管理设置子进程。
@@ -83,6 +87,10 @@ func (a *App) startup(ctx context.Context) {
 		}
 		return
 	}
+
+	// 勿扰模式：用户手动开关来自设置库，检测到游戏进程时自动开启。
+	a.refreshDNDState()
+	go a.watchDoNotDisturb(ctx)
 
 	// 内置的艾宾浩斯节奏自动运行，每 30 秒检查一次是否有到期分组。
 	a.scheduler = scheduler.New(a.triggerQuiz)

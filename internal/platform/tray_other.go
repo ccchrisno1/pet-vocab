@@ -11,3 +11,5 @@ func AddTrayIcon(hwnd uintptr) error { return nil }
 func RemoveTrayIcon() {}
 
 func SetPetMenuHandler(handler func(int)) {}
+
+func SetDNDMenuState(active, gameDetected bool) {}

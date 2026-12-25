@@ -28,7 +28,23 @@ var (
 	hoverHoldValid bool
 	hoverOutTicks  int
 	animGen        uint64 // 窗口移动动画的代号；递增即可取消旧动画
+	dndEnabled     bool
 )
+
+// SetDoNotDisturb 开启或关闭勿扰模式。开启时收起已经展开的桌宠，并禁止悬停滑出。
+func SetDoNotDisturb(hwnd uintptr, enabled bool) {
+	hitMu.Lock()
+	dndEnabled = enabled
+	if enabled {
+		holdVisible = false
+		hoverHoldValid = false
+		hoverOutTicks = 0
+	}
+	hitMu.Unlock()
+	if enabled && hwnd != 0 {
+		retractSnapEdge(hwnd)
+	}
+}
 
 // startWindowAnimation 用 easeOutCubic 缓动把窗口移动到目标位置。
 // 每次调用递增 animGen 取消之前的动画；新动画总是从窗口当前位置开始。
@@ -308,8 +324,15 @@ func updateSnapHover(hwnd uintptr, cp point, overPet bool, dragging bool) {
 	hold := holdVisible
 	valid := hoverHoldValid
 	hr := hoverHoldRect
+	dnd := dndEnabled
 	hitMu.Unlock()
 	if edge == edgeNone {
+		return
+	}
+	if dnd {
+		if !hidden {
+			retractSnapEdge(hwnd)
+		}
 		return
 	}
 	if hidden {

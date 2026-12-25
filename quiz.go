@@ -185,6 +185,10 @@ func (a *App) triggerQuiz() bool {
 	if a.store == nil || a.currentCard() != nil {
 		return false
 	}
+	if a.isDNDActive() {
+		logging.Debugf("勿扰模式已开启，跳过到点复习")
+		return false
+	}
 	now := time.Now()
 	plan, err := a.buildReviewPlan(now)
 	if err != nil {
@@ -210,6 +214,10 @@ func (a *App) triggerQuiz() bool {
 // 有已过期组时立即补复习；否则优先到期组，没有到期词时提前复习最近的一组。
 func (a *App) StartReview() bool {
 	if a.settingsOnly || a.store == nil {
+		return false
+	}
+	if a.isDNDActive() {
+		logging.Debugf("勿扰模式已开启，跳过手动复习")
 		return false
 	}
 	if a.currentCard() != nil {

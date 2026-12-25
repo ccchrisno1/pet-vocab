@@ -24,3 +24,4 @@ func WaitForProcessExit(pid int)                    { select {} }
 func DockPetToRightEdge(hwnd uintptr) bool          { return false }
 func ShowPetForQuiz(hwnd uintptr) bool              { return false }
 func HidePetAfterQuiz(hwnd uintptr) bool            { return false }
+func SetDoNotDisturb(hwnd uintptr, enabled bool)    {}

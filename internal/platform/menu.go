@@ -5,4 +5,5 @@ const (
 	PetMenuStartReview = 1
 	PetMenuSettings    = 2
 	PetMenuExit        = 3
+	PetMenuToggleDND   = 4
 )

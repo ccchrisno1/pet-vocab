@@ -944,6 +944,56 @@ func TestAppSettingsExposeVersion(t *testing.T) {
 	}
 }
 
+func TestDoNotDisturbBlocksAndCancelsQuiz(t *testing.T) {
+	a, _ := newTestApp(t)
+	addTestWord(t, a, "apple", "苹果")
+	setCardDue(t, a.store, "apple", time.Now().Add(-2*time.Minute).Truncate(time.Second))
+	a.applyDNDState(true, false)
+	defer a.applyDNDState(false, false)
+
+	if !a.isDNDActive() {
+		t.Fatal("手动开启后勿扰模式应为开启")
+	}
+	if a.triggerQuiz() {
+		t.Fatal("勿扰模式开启时不应弹出到点复习")
+	}
+	if a.StartReview() {
+		t.Fatal("勿扰模式开启时不应启动手动复习")
+	}
+
+	a.applyDNDState(false, false)
+	if !a.triggerQuiz() || a.session == nil {
+		t.Fatal("关闭勿扰后应恢复复习（过期单词立即弹出）")
+	}
+	a.applyDNDState(false, true)
+	if a.session != nil || a.currentCard() != nil {
+		t.Fatal("检测到游戏开启勿扰时应收起当前答题卡")
+	}
+	if !a.isDNDActive() {
+		t.Fatal("检测到游戏时应自动开启勿扰模式")
+	}
+}
+
+func TestDoNotDisturbSettingPersists(t *testing.T) {
+	a, st := newTestApp(t)
+	defer a.applyDNDState(false, false)
+	if err := a.SetDoNotDisturb(true); err != nil {
+		t.Fatal(err)
+	}
+	if manual, _ := a.readManualDND(); !manual {
+		t.Fatal("开启勿扰后设置库应保存为 true")
+	}
+	if value, _ := st.GetSetting(dndSettingKey); value != "1" {
+		t.Fatalf("勿扰设置值 = %q, want 1", value)
+	}
+	if err := a.SetDoNotDisturb(false); err != nil {
+		t.Fatal(err)
+	}
+	if manual, _ := a.readManualDND(); manual {
+		t.Fatal("关闭勿扰后设置库应保存为 false")
+	}
+}
+
 func TestSettingsCannotStartReview(t *testing.T) {
 	_, st := newTestApp(t)
 	settings := &App{store: st, settingsOnly: true}

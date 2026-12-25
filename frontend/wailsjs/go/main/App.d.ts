@@ -36,6 +36,8 @@ export function SetAutoStart(arg1:boolean):Promise<void>;
 
 export function SetClickThrough(arg1:boolean):Promise<void>;
 
+export function SetDoNotDisturb(arg1:boolean):Promise<void>;
+
 export function SkipCurrent():Promise<boolean>;
 
 export function StartReview():Promise<boolean>;
