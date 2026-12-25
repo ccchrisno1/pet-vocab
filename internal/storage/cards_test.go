@@ -49,7 +49,7 @@ func TestReviewGroupsUsesTenMinuteWindowWithoutCardLimit(t *testing.T) {
 	if want := []string{"a", "b", "c"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("第一组单词 = %v, want %v", got, want)
 	}
-	if !groups[0].ScheduledAt.Equal(now.Add(-2*time.Minute)) || groups[1].Cards[0].Word != "d" {
+	if !groups[0].ReviewAt.Equal(now.Add(-2*time.Minute)) || groups[1].Cards[0].Word != "d" {
 		t.Fatalf("统一时间或第二组不符合预期: %+v", groups)
 	}
 

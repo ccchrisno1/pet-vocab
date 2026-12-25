@@ -13,11 +13,17 @@ import (
 )
 
 const (
-	dndSettingKey   = "do_not_disturb"
-	dndPollInterval = time.Second
+	doNotDisturbSettingKey   = "do_not_disturb"
+	doNotDisturbPollInterval = time.Second
 )
 
-func boolSetting(value string) bool {
+type doNotDisturbState struct {
+	manualEnabled bool
+	gameDetected  bool
+	active        bool
+}
+
+func parseSettingBool(value string) bool {
 	switch strings.ToLower(strings.TrimSpace(value)) {
 	case "1", "true", "on", "yes":
 		return true
@@ -26,58 +32,62 @@ func boolSetting(value string) bool {
 	}
 }
 
-func (a *App) readManualDND() (bool, error) {
+func (a *App) loadManualDoNotDisturbSetting() (bool, error) {
 	if a.store == nil {
 		return false, nil
 	}
-	value, err := a.store.GetSetting(dndSettingKey)
+	value, err := a.store.GetSetting(doNotDisturbSettingKey)
 	if err != nil {
 		return false, err
 	}
-	return boolSetting(value), nil
+	return parseSettingBool(value), nil
 }
 
-func (a *App) isDNDActive() bool {
-	a.dndMu.Lock()
-	defer a.dndMu.Unlock()
-	return a.dndActive
+func (a *App) currentDoNotDisturbState() doNotDisturbState {
+	a.doNotDisturbMu.Lock()
+	defer a.doNotDisturbMu.Unlock()
+	return a.doNotDisturb
 }
 
-func (a *App) dndStatus() (manual, game, active bool) {
-	a.dndMu.Lock()
-	defer a.dndMu.Unlock()
-	return a.manualDND, a.gameRunning, a.dndActive
+func (a *App) isDoNotDisturbActive() bool {
+	return a.currentDoNotDisturbState().active
 }
 
-// refreshDNDState 从设置库读取手动开关并检测游戏，然后应用实际的勿扰状态。
-func (a *App) refreshDNDState() {
-	manual, err := a.readManualDND()
+func (a *App) detectGameProcess() bool {
+	gameDetected, err := platform.IsGameRunning()
+	if err != nil {
+		logging.Warnf("检测游戏进程失败: %v", err)
+	}
+	return gameDetected
+}
+
+// refreshDoNotDisturbState 从设置库读取手动开关并检测游戏，然后应用实际的勿扰状态。
+func (a *App) refreshDoNotDisturbState() {
+	manualEnabled, err := a.loadManualDoNotDisturbSetting()
 	if err != nil {
 		logging.Warnf("读取勿扰模式设置失败: %v", err)
 		return
 	}
-	game, err := platform.IsGameRunning()
-	if err != nil {
-		logging.Warnf("检测游戏进程失败: %v", err)
-	}
-	a.applyDNDState(manual, game)
+	a.applyDoNotDisturbState(manualEnabled, a.detectGameProcess())
 }
 
-func (a *App) applyDNDState(manual, game bool) {
-	active := manual || game
-	a.dndMu.Lock()
-	changed := a.manualDND != manual || a.gameRunning != game || a.dndActive != active
-	a.manualDND = manual
-	a.gameRunning = game
-	a.dndActive = active
-	a.dndMu.Unlock()
+func (a *App) applyDoNotDisturbState(manualEnabled, gameDetected bool) {
+	nextState := doNotDisturbState{
+		manualEnabled: manualEnabled,
+		gameDetected:  gameDetected,
+		active:        manualEnabled || gameDetected,
+	}
+	a.doNotDisturbMu.Lock()
+	changed := a.doNotDisturb != nextState
+	a.doNotDisturb = nextState
+	a.doNotDisturbMu.Unlock()
 	if !changed || a.settingsOnly {
 		return
 	}
 
-	platform.SetDNDMenuState(active, game)
-	platform.SetDoNotDisturb(platform.MainWindowHandle(), active)
-	if active {
+	platform.SetDoNotDisturbMenuState(nextState.active, nextState.gameDetected)
+	platform.SetDoNotDisturb(platform.MainWindowHandle(), nextState.active)
+	if nextState.active {
 		// 开启勿扰时收起当前答题卡；未完成的单词保持到期状态，关闭勿扰后会重新进入待复习。
 		a.mu.Lock()
 		hadSession := a.session != nil
@@ -86,7 +96,8 @@ func (a *App) applyDNDState(manual, game bool) {
 		if hadSession && a.ctx != nil {
 			runtime.EventsEmit(a.ctx, "quiz:cancel")
 		}
-		logging.Infof("勿扰模式已开启（手动=%v，检测到游戏=%v）", manual, game)
+		logging.Infof("勿扰模式已开启（手动=%v，检测到游戏=%v）",
+			nextState.manualEnabled, nextState.gameDetected)
 		return
 	}
 	logging.Infof("勿扰模式已关闭")
@@ -96,14 +107,14 @@ func (a *App) watchDoNotDisturb(ctx context.Context) {
 	if a.settingsOnly {
 		return
 	}
-	ticker := time.NewTicker(dndPollInterval)
+	ticker := time.NewTicker(doNotDisturbPollInterval)
 	defer ticker.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			a.refreshDNDState()
+			a.refreshDoNotDisturbState()
 		}
 	}
 }
@@ -117,23 +128,23 @@ func (a *App) SetDoNotDisturb(enabled bool) error {
 	if enabled {
 		value = "1"
 	}
-	if err := a.store.SetSetting(dndSettingKey, value); err != nil {
+	if err := a.store.SetSetting(doNotDisturbSettingKey, value); err != nil {
 		logging.Warnf("写入勿扰模式设置失败: %v", err)
 		return err
 	}
 	logging.Infof("用户设置勿扰模式: %v", enabled)
-	a.refreshDNDState()
+	a.refreshDoNotDisturbState()
 	return nil
 }
 
 // toggleDoNotDisturb 供桌宠托盘/右键菜单调用。检测到游戏时自动勿扰期间不可手动关闭。
 func (a *App) toggleDoNotDisturb() {
-	manual, game, _ := a.dndStatus()
-	if game {
+	state := a.currentDoNotDisturbState()
+	if state.gameDetected {
 		logging.Infof("检测到游戏正在运行，勿扰模式保持自动开启")
 		return
 	}
-	if err := a.SetDoNotDisturb(!manual); err != nil {
+	if err := a.SetDoNotDisturb(!state.manualEnabled); err != nil {
 		logging.Warnf("切换勿扰模式失败: %v", err)
 	}
 }

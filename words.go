@@ -169,7 +169,7 @@ func (a *App) ListWordsPage(search, masteryFilter string, page, pageSize int) (s
 	if err != nil {
 		return result, err
 	}
-	displayByWord := displayTimeForPlan(plan, now)
+	displayByWord := nextReviewTimesByWord(plan)
 	for i := range result.Items {
 		if displayAt, ok := displayByWord[result.Items[i].Word]; ok {
 			result.Items[i].NextReviewDisplay = displayAt

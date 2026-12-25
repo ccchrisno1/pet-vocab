@@ -35,14 +35,14 @@ type QuizPayload struct {
 }
 
 type quizSession struct {
-	cards        []*ebbinghaus.Card
-	index        int
-	prompts      []quizScope // 当前单词本次要依次回答的词性问题
-	promptIndex  int
-	answered     bool
-	source       string
-	overdue      bool
-	overdueSince map[string]time.Time
+	cards                  []*ebbinghaus.Card
+	index                  int
+	prompts                []quizScope // 当前单词本次要依次回答的词性问题
+	promptIndex            int
+	answered               bool
+	source                 string
+	overdue                bool
+	originalReviewAtByWord map[string]time.Time
 }
 
 // ReviewOverview 是设置页“复习计划”展示的内置节奏和整体进度。
@@ -126,15 +126,15 @@ func (a *App) emitCurrentQuiz(source string) bool {
 	promptIndex := a.session.promptIndex + 1
 	promptTotal := len(a.session.prompts)
 	overdue := a.session.overdue
-	var overdueSince time.Time
+	var originalReviewTime time.Time
 	if overdue {
-		overdueSince = a.session.overdueSince[card.Word]
+		originalReviewTime = a.session.originalReviewAtByWord[card.Word]
 	}
 	a.mu.Unlock()
 	var overdueSeconds int64
 	overdueText := ""
-	if overdue && !overdueSince.IsZero() {
-		elapsed := time.Since(overdueSince)
+	if overdue && !originalReviewTime.IsZero() {
+		elapsed := time.Since(originalReviewTime)
 		if elapsed < 0 {
 			elapsed = 0
 		}
@@ -171,10 +171,10 @@ func (a *App) showReviewBatch(batch *reviewBatch, source string) bool {
 		return false
 	}
 	a.session = &quizSession{
-		cards:        batch.cards,
-		source:       source,
-		overdue:      batch.overdue,
-		overdueSince: batch.overdueSince,
+		cards:                  batch.cards,
+		source:                 source,
+		overdue:                batch.overdue,
+		originalReviewAtByWord: batch.originalReviewAtByWord,
 	}
 	a.mu.Unlock()
 	return a.emitCurrentQuiz(source)
@@ -185,7 +185,7 @@ func (a *App) triggerQuiz() bool {
 	if a.store == nil || a.currentCard() != nil {
 		return false
 	}
-	if a.isDNDActive() {
+	if a.isDoNotDisturbActive() {
 		logging.Debugf("勿扰模式已开启，跳过到点复习")
 		return false
 	}
@@ -195,12 +195,12 @@ func (a *App) triggerQuiz() bool {
 		logging.Warnf("查询复习分组失败: %v", err)
 		return false
 	}
-	batch := plan.nextBatch()
+	batch := plan.nextReviewBatch()
 	if batch == nil {
 		logging.Debugf("暂无到期复习组")
 		return false
 	}
-	if !batch.overdue && batch.scheduledAt.After(now) {
+	if !batch.overdue && batch.reviewAt.After(now) {
 		return false
 	}
 	if batch.overdue {
@@ -216,7 +216,7 @@ func (a *App) StartReview() bool {
 	if a.settingsOnly || a.store == nil {
 		return false
 	}
-	if a.isDNDActive() {
+	if a.isDoNotDisturbActive() {
 		logging.Debugf("勿扰模式已开启，跳过手动复习")
 		return false
 	}
@@ -233,7 +233,7 @@ func (a *App) StartReview() bool {
 		logging.Warnf("查询复习分组失败: %v", err)
 		return false
 	}
-	batch := plan.nextBatch()
+	batch := plan.nextReviewBatch()
 	if batch == nil {
 		if a.ctx != nil {
 			runtime.EventsEmit(a.ctx, "pet:notice", "单词列表还是空的，先去添加单词吧")
@@ -244,7 +244,7 @@ func (a *App) StartReview() bool {
 		logging.Infof("开始复习: 发现 %d 个过期单词，立即复习", len(batch.cards))
 		return a.showReviewBatch(batch, "开始复习（过期）")
 	}
-	if batch.scheduledAt.After(now) {
+	if batch.reviewAt.After(now) {
 		logging.Infof("开始复习: 暂无到期单词，提前复习最近的一组（%d 个）", len(batch.cards))
 		return a.showReviewBatch(batch, "开始复习（提前）")
 	}
@@ -438,12 +438,8 @@ func (a *App) GetReviewOverview() (ReviewOverview, error) {
 	if err != nil {
 		return overview, err
 	}
-	if batch := plan.nextBatch(); batch != nil {
-		if batch.overdue {
-			overview.NextReviewAt = now.Unix()
-		} else {
-			overview.NextReviewAt = batch.scheduledAt.Unix()
-		}
+	if batch := plan.nextReviewBatch(); batch != nil {
+		overview.NextReviewAt = batch.reviewAt.Unix()
 		overview.DueWords = len(batch.cards)
 	}
 	return overview, nil

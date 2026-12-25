@@ -21,20 +21,20 @@ import (
 // 所以宠物滑出后会紧贴屏幕边缘，不会被窗口的透明留白顶到桌面中间。
 
 var (
-	snapEdge       int
-	snapHidden     bool
-	holdVisible    bool // 弹测验卡期间保持完整显示，不因鼠标离开而缩回
-	hoverHoldRect  Rect
-	hoverHoldValid bool
-	hoverOutTicks  int
-	animGen        uint64 // 窗口移动动画的代号；递增即可取消旧动画
-	dndEnabled     bool
+	snapEdge            int
+	snapHidden          bool
+	holdVisible         bool // 弹测验卡期间保持完整显示，不因鼠标离开而缩回
+	hoverHoldRect       Rect
+	hoverHoldValid      bool
+	hoverOutTicks       int
+	animGen             uint64 // 窗口移动动画的代号；递增即可取消旧动画
+	doNotDisturbEnabled bool
 )
 
 // SetDoNotDisturb 开启或关闭勿扰模式。开启时收起已经展开的桌宠，并禁止悬停滑出。
 func SetDoNotDisturb(hwnd uintptr, enabled bool) {
 	hitMu.Lock()
-	dndEnabled = enabled
+	doNotDisturbEnabled = enabled
 	if enabled {
 		holdVisible = false
 		hoverHoldValid = false
@@ -324,12 +324,12 @@ func updateSnapHover(hwnd uintptr, cp point, overPet bool, dragging bool) {
 	hold := holdVisible
 	valid := hoverHoldValid
 	hr := hoverHoldRect
-	dnd := dndEnabled
+	doNotDisturbActive := doNotDisturbEnabled
 	hitMu.Unlock()
 	if edge == edgeNone {
 		return
 	}
-	if dnd {
+	if doNotDisturbActive {
 		if !hidden {
 			retractSnapEdge(hwnd)
 		}

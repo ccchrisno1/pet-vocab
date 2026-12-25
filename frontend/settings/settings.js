@@ -20,7 +20,7 @@ const reviewTimeTip     = document.getElementById('reviewTimeTip');
 const btnGoAbout        = document.getElementById('btnGoAbout');
 const autoStartToggle   = document.getElementById('autoStartToggle');
 const doNotDisturbToggle= document.getElementById('doNotDisturbToggle');
-const dndDescription    = document.getElementById('dndDescription');
+const doNotDisturbDescription = document.getElementById('doNotDisturbDescription');
 const appVersionText    = document.getElementById('appVersionText');
 
 const wordSearch        = document.getElementById('wordSearch');
@@ -66,8 +66,8 @@ let activeDictTab = 'translation';
 let editingDictField = null;
 let lookupSeq = 0;
 let lookupTimer = null;
-let dndGameDetected = false;
-let dndSaving = false;
+let doNotDisturbGameDetected = false;
+let doNotDisturbSaving = false;
 
 // ===== 通用工具 =====
 function errorText(err) {
@@ -188,11 +188,11 @@ async function refreshAppSettings() {
     autoStartToggle.disabled = false;
   }
   if (doNotDisturbToggle) {
-    dndGameDetected = !!(appSettings && appSettings.gameDetected);
+    doNotDisturbGameDetected = !!(appSettings && appSettings.gameDetected);
     doNotDisturbToggle.checked = !!(appSettings && appSettings.doNotDisturb);
-    doNotDisturbToggle.disabled = dndGameDetected || dndSaving;
-    if (dndDescription) {
-      dndDescription.textContent = dndGameDetected
+    doNotDisturbToggle.disabled = doNotDisturbGameDetected || doNotDisturbSaving;
+    if (doNotDisturbDescription) {
+      doNotDisturbDescription.textContent = doNotDisturbGameDetected
         ? '检测到游戏正在运行，已自动开启勿扰模式。'
         : '开启后，鼠标移到屏幕边缘时桌宠不会滑出，也不会主动提问。';
     }
@@ -201,44 +201,48 @@ async function refreshAppSettings() {
   appVersionText.textContent = `当前版本 ${version}`;
 }
 
-if (autoStartToggle) {
-  autoStartToggle.addEventListener('change', async () => {
+function bindToggleSetting(toggle, {
+  save, enabledToast, disabledToast, failureLabel,
+  onStart, onSaved, onFinish, isLocked,
+}) {
+  if (!toggle) return;
+  toggle.addEventListener('change', async () => {
     if (!backend) return;
-    const enabled = autoStartToggle.checked;
-    autoStartToggle.disabled = true;
+    const enabled = toggle.checked;
+    toggle.disabled = true;
+    if (onStart) onStart();
     try {
-      await backend.SetAutoStart(enabled);
-      showSettingsToast(enabled ? '已开启开机自启' : '已关闭开机自启');
+      await save(enabled);
+      showSettingsToast(enabled ? enabledToast : disabledToast);
+      if (onSaved) await onSaved();
     } catch (err) {
-      autoStartToggle.checked = !enabled;
-      console.warn('设置开机自启失败', err);
-      showSettingsToast('开机自启设置失败：' + errorText(err), 'error');
+      toggle.checked = !enabled;
+      console.warn(failureLabel, err);
+      showSettingsToast(`${failureLabel}：${errorText(err)}`, 'error');
     } finally {
-      autoStartToggle.disabled = false;
+      if (onFinish) onFinish();
+      toggle.disabled = isLocked ? isLocked() : false;
     }
   });
 }
 
-if (doNotDisturbToggle) {
-  doNotDisturbToggle.addEventListener('change', async () => {
-    if (!backend) return;
-    const enabled = doNotDisturbToggle.checked;
-    dndSaving = true;
-    doNotDisturbToggle.disabled = true;
-    try {
-      await backend.SetDoNotDisturb(enabled);
-      showSettingsToast(enabled ? '已开启勿扰模式' : '已关闭勿扰模式');
-      await refreshAppSettings();
-    } catch (err) {
-      doNotDisturbToggle.checked = !enabled;
-      console.warn('设置勿扰模式失败', err);
-      showSettingsToast('勿扰模式设置失败：' + errorText(err), 'error');
-    } finally {
-      dndSaving = false;
-      doNotDisturbToggle.disabled = dndGameDetected;
-    }
-  });
-}
+bindToggleSetting(autoStartToggle, {
+  save: (enabled) => backend.SetAutoStart(enabled),
+  enabledToast: '已开启开机自启',
+  disabledToast: '已关闭开机自启',
+  failureLabel: '开机自启设置失败',
+});
+
+bindToggleSetting(doNotDisturbToggle, {
+  save: (enabled) => backend.SetDoNotDisturb(enabled),
+  enabledToast: '已开启勿扰模式',
+  disabledToast: '已关闭勿扰模式',
+  failureLabel: '勿扰模式设置失败',
+  onStart: () => { doNotDisturbSaving = true; },
+  onSaved: refreshAppSettings,
+  onFinish: () => { doNotDisturbSaving = false; },
+  isLocked: () => doNotDisturbGameDetected,
+});
 
 let reviewTipTimer = null;
 
@@ -808,7 +812,7 @@ settings.querySelectorAll('.tab').forEach((tab) => {
 // 软件设置页打开期间定时刷新游戏检测状态，让自动勿扰的作用和原因及时展示。
 setInterval(async () => {
   const activeTab = settings.querySelector('.tab.is-active');
-  if (!activeTab || activeTab.dataset.tab !== 'app' || dndSaving) return;
+  if (!activeTab || activeTab.dataset.tab !== 'app' || doNotDisturbSaving) return;
   try {
     await refreshAppSettings();
   } catch (err) {

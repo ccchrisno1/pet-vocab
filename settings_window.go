@@ -45,7 +45,7 @@ func (a *App) handlePetMenuCommand(cmd int) {
 	switch cmd {
 	case platform.PetMenuStartReview:
 		a.StartReview()
-	case platform.PetMenuToggleDND:
+	case platform.PetMenuToggleDoNotDisturb:
 		a.toggleDoNotDisturb()
 	case platform.PetMenuSettings:
 		if err := a.OpenSettings(); err != nil {

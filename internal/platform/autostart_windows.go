@@ -13,18 +13,18 @@ import (
 
 const (
 	autoStartRunKey    = `Software\Microsoft\Windows\CurrentVersion\Run`
-	AutoStartValueName = "PetVocab"
+	autoStartValueName = "PetVocab"
 )
 
 // IsAutoStartEnabled 检查当前用户是否已设置 PetVocab 开机自启。
 func IsAutoStartEnabled() (bool, error) {
-	return isAutoStartEnabled(AutoStartValueName)
+	return isAutoStartEnabled(autoStartValueName)
 }
 
 // SetAutoStart 在当前用户的 Run 注册表项中添加或删除 PetVocab。
 // 只操作 HKCU，不需要管理员权限；启用时写入带引号的当前 exe 路径。
 func SetAutoStart(enabled bool) error {
-	return setAutoStart(enabled, AutoStartValueName)
+	return setAutoStart(enabled, autoStartValueName)
 }
 
 func isAutoStartEnabled(name string) (bool, error) {

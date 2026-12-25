@@ -22,19 +22,16 @@ func (a *App) GetAppSettings() (AppSettings, error) {
 		logging.Warnf("读取开机自启状态失败: %v", err)
 		return AppSettings{Version: appVersion}, err
 	}
-	manualDND, err := a.readManualDND()
+	manualEnabled, err := a.loadManualDoNotDisturbSetting()
 	if err != nil {
 		logging.Warnf("读取勿扰模式设置失败: %v", err)
 		return AppSettings{Version: appVersion, AutoStart: enabled}, err
 	}
-	gameDetected, err := platform.IsGameRunning()
-	if err != nil {
-		logging.Warnf("检测游戏进程失败: %v", err)
-	}
+	gameDetected := a.detectGameProcess()
 	return AppSettings{
 		Version:      appVersion,
 		AutoStart:    enabled,
-		DoNotDisturb: manualDND || gameDetected,
+		DoNotDisturb: manualEnabled || gameDetected,
 		GameDetected: gameDetected,
 	}, nil
 }

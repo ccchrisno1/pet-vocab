@@ -192,24 +192,24 @@ func TestOverdueGroupsMergeIntoOneImmediateBatch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if plan.overdue == nil || len(plan.overdue.cards) != 3 {
-		t.Fatalf("三个不同时间的过期组应合并为一个过期批次: %+v", plan.overdue)
+	if plan.overdueBatch == nil || len(plan.overdueBatch.cards) != 3 {
+		t.Fatalf("三个不同时间的过期组应合并为一个过期批次: %+v", plan.overdueBatch)
 	}
-	gotOverdue := make([]string, 0, len(plan.overdue.cards))
-	for _, card := range plan.overdue.cards {
+	gotOverdue := make([]string, 0, len(plan.overdueBatch.cards))
+	for _, card := range plan.overdueBatch.cards {
 		gotOverdue = append(gotOverdue, card.Word)
 	}
 	if strings.Join(gotOverdue, ",") != "oldest,middle,recent" {
 		t.Fatalf("过期批次应按到期时间排序: %v", gotOverdue)
 	}
-	if !plan.overdue.overdue || !plan.overdue.overdueSince["oldest"].Equal(now.Add(-72*time.Hour)) ||
-		!plan.overdue.overdueSince["recent"].Equal(now.Add(-10*time.Minute)) {
-		t.Fatalf("过期批次应保留每个单词原组的统一时间用于计算过期时长: %+v", plan.overdue)
+	if !plan.overdueBatch.overdue || !plan.overdueBatch.originalReviewAtByWord["oldest"].Equal(now.Add(-72*time.Hour)) ||
+		!plan.overdueBatch.originalReviewAtByWord["recent"].Equal(now.Add(-10*time.Minute)) {
+		t.Fatalf("过期批次应保留每个单词原组的统一时间用于计算过期时长: %+v", plan.overdueBatch)
 	}
-	if len(plan.upcoming) != 2 || len(plan.upcoming[0].cards) != 2 ||
-		!plan.upcoming[0].scheduledAt.Equal(now.Add(time.Hour)) ||
-		!plan.upcoming[1].scheduledAt.Equal(now.Add(3*time.Hour)) {
-		t.Fatalf("未过期单词仍应按 10 分钟窗口分组: %+v", plan.upcoming)
+	if len(plan.regularBatches) != 2 || len(plan.regularBatches[0].cards) != 2 ||
+		!plan.regularBatches[0].reviewAt.Equal(now.Add(time.Hour)) ||
+		!plan.regularBatches[1].reviewAt.Equal(now.Add(3*time.Hour)) {
+		t.Fatalf("未过期单词仍应按 10 分钟窗口分组: %+v", plan.regularBatches)
 	}
 
 	page, err := a.ListWordsPage("", "all", 1, 50)
@@ -948,10 +948,10 @@ func TestDoNotDisturbBlocksAndCancelsQuiz(t *testing.T) {
 	a, _ := newTestApp(t)
 	addTestWord(t, a, "apple", "苹果")
 	setCardDue(t, a.store, "apple", time.Now().Add(-2*time.Minute).Truncate(time.Second))
-	a.applyDNDState(true, false)
-	defer a.applyDNDState(false, false)
+	a.applyDoNotDisturbState(true, false)
+	defer a.applyDoNotDisturbState(false, false)
 
-	if !a.isDNDActive() {
+	if !a.isDoNotDisturbActive() {
 		t.Fatal("手动开启后勿扰模式应为开启")
 	}
 	if a.triggerQuiz() {
@@ -961,35 +961,35 @@ func TestDoNotDisturbBlocksAndCancelsQuiz(t *testing.T) {
 		t.Fatal("勿扰模式开启时不应启动手动复习")
 	}
 
-	a.applyDNDState(false, false)
+	a.applyDoNotDisturbState(false, false)
 	if !a.triggerQuiz() || a.session == nil {
 		t.Fatal("关闭勿扰后应恢复复习（过期单词立即弹出）")
 	}
-	a.applyDNDState(false, true)
+	a.applyDoNotDisturbState(false, true)
 	if a.session != nil || a.currentCard() != nil {
 		t.Fatal("检测到游戏开启勿扰时应收起当前答题卡")
 	}
-	if !a.isDNDActive() {
+	if !a.isDoNotDisturbActive() {
 		t.Fatal("检测到游戏时应自动开启勿扰模式")
 	}
 }
 
 func TestDoNotDisturbSettingPersists(t *testing.T) {
 	a, st := newTestApp(t)
-	defer a.applyDNDState(false, false)
+	defer a.applyDoNotDisturbState(false, false)
 	if err := a.SetDoNotDisturb(true); err != nil {
 		t.Fatal(err)
 	}
-	if manual, _ := a.readManualDND(); !manual {
+	if manual, _ := a.loadManualDoNotDisturbSetting(); !manual {
 		t.Fatal("开启勿扰后设置库应保存为 true")
 	}
-	if value, _ := st.GetSetting(dndSettingKey); value != "1" {
+	if value, _ := st.GetSetting(doNotDisturbSettingKey); value != "1" {
 		t.Fatalf("勿扰设置值 = %q, want 1", value)
 	}
 	if err := a.SetDoNotDisturb(false); err != nil {
 		t.Fatal(err)
 	}
-	if manual, _ := a.readManualDND(); manual {
+	if manual, _ := a.loadManualDoNotDisturbSetting(); manual {
 		t.Fatal("关闭勿扰后设置库应保存为 false")
 	}
 }

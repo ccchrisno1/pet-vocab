@@ -12,4 +12,4 @@ func RemoveTrayIcon() {}
 
 func SetPetMenuHandler(handler func(int)) {}
 
-func SetDNDMenuState(active, gameDetected bool) {}
+func SetDoNotDisturbMenuState(active, gameDetected bool) {}

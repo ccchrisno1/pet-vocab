@@ -29,15 +29,15 @@ const (
 )
 
 var (
-	menuStateMu      sync.Mutex
-	menuDNDActive    bool
-	menuGameDetected bool
+	menuStateMu            sync.Mutex
+	menuDoNotDisturbActive bool
+	menuGameDetected       bool
 )
 
-// SetDNDMenuState 更新原生菜单里的勿扰模式和自动勿扰提示。
-func SetDNDMenuState(active, gameDetected bool) {
+// SetDoNotDisturbMenuState 更新原生菜单里的勿扰模式和自动勿扰提示。
+func SetDoNotDisturbMenuState(active, gameDetected bool) {
 	menuStateMu.Lock()
-	menuDNDActive = active
+	menuDoNotDisturbActive = active
 	menuGameDetected = gameDetected
 	menuStateMu.Unlock()
 }
@@ -61,17 +61,17 @@ func showPetContextMenuOnUIThread(hwnd uintptr) int {
 	defer procDestroyMenu.Call(menu)
 
 	menuStateMu.Lock()
-	dndActive, gameDetected := menuDNDActive, menuGameDetected
+	doNotDisturbActive, gameDetected := menuDoNotDisturbActive, menuGameDetected
 	menuStateMu.Unlock()
 
-	dndLabel := "勿扰模式"
-	dndFlags := uintptr(mfString)
-	if dndActive {
-		dndFlags |= mfChecked
+	doNotDisturbLabel := "勿扰模式"
+	doNotDisturbFlags := uintptr(mfString)
+	if doNotDisturbActive {
+		doNotDisturbFlags |= mfChecked
 	}
 	if gameDetected {
-		dndLabel = "勿扰模式（检测到游戏）"
-		dndFlags |= mfGrayed
+		doNotDisturbLabel = "勿扰模式（检测到游戏）"
+		doNotDisturbFlags |= mfGrayed
 	}
 	type menuItem struct {
 		id    uintptr
@@ -79,12 +79,12 @@ func showPetContextMenuOnUIThread(hwnd uintptr) int {
 		flags uintptr
 	}
 	startFlags := uintptr(mfString)
-	if dndActive {
+	if doNotDisturbActive {
 		startFlags |= mfGrayed
 	}
 	labels := []menuItem{
 		{PetMenuStartReview, "开始复习", startFlags},
-		{PetMenuToggleDND, dndLabel, dndFlags},
+		{PetMenuToggleDoNotDisturb, doNotDisturbLabel, doNotDisturbFlags},
 		{0, "", mfSeparator},
 		{PetMenuSettings, "设置", mfString},
 		{PetMenuExit, "退出", mfString},

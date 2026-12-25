@@ -72,10 +72,10 @@ func (s *Store) GetCard(word string) (*ebbinghaus.Card, error) {
 	return c, err
 }
 
-// ReviewGroup 是按原始到期时间划分的一组单词，ScheduledAt 是这一组的统一复习时间。
+// ReviewGroup 是按原始到期时间划分的一组单词，ReviewAt 是这一组的统一复习时间。
 type ReviewGroup struct {
-	Cards       []*ebbinghaus.Card
-	ScheduledAt time.Time
+	Cards    []*ebbinghaus.Card
+	ReviewAt time.Time
 }
 
 // ReviewGroups 把所有单词按 dueAt 正序划分成组：
@@ -96,7 +96,7 @@ func (s *Store) ReviewGroups(window time.Duration) ([]ReviewGroup, error) {
 		}
 		cards := make([]*ebbinghaus.Card, n)
 		copy(cards, all[:n])
-		groups = append(groups, ReviewGroup{Cards: cards, ScheduledAt: anchor})
+		groups = append(groups, ReviewGroup{Cards: cards, ReviewAt: anchor})
 		all = all[n:]
 	}
 	return groups, nil
