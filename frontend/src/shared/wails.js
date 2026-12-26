@@ -1,7 +1,8 @@
-// Wails 在页面脚本执行前注入 window.go 和 window.runtime。
+// Wails 注入的全局后端与运行时；浏览器 mock 环境下可能为空。
+const runtime = window.runtime ?? null
 export const backend = window.go?.main?.App ?? null
-export const runtime = window.runtime ?? null
 
+// onEvent 订阅 Wails 事件，返回取消订阅函数；运行时不支持事件时返回空函数。
 export function onEvent(name, listener) {
   if (!runtime || typeof runtime.EventsOn !== 'function') {
     return () => {}
@@ -10,12 +11,14 @@ export function onEvent(name, listener) {
   return typeof off === 'function' ? off : () => {}
 }
 
+// errorText 从异常中提取可展示的文本。
 export function errorText(error) {
   if (!error) return '未知错误'
   if (typeof error === 'string') return error
   return error.message || String(error)
 }
 
+// openExternal 用系统浏览器打开链接；Wails 运行时不可用时退回 window.open。
 export function openExternal(url) {
   const target = String(url || '').trim()
   if (!target) return
@@ -26,6 +29,7 @@ export function openExternal(url) {
   window.open(target, '_blank', 'noopener,noreferrer')
 }
 
+// cancelSpeech 停止系统语音朗读。
 export function cancelSpeech() {
   if (!('speechSynthesis' in window) || !window.speechSynthesis) return
   try {
@@ -35,7 +39,7 @@ export function cancelSpeech() {
   }
 }
 
-// 返回 true 表示已交给系统语音合成；失败信息由调用方决定如何展示。
+// speak 朗读英文文本；返回 { ok } 或 { ok:false, reason }，失败原因由调用方决定如何展示。
 export function speak(text) {
   const value = String(text || '').trim()
   if (!value) return { ok: false, reason: 'empty' }

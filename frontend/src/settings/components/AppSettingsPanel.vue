@@ -2,8 +2,8 @@
 import { computed, inject, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 
 import { backend, errorText } from '../../shared/wails'
-import { acceleratorFromKeyEvent, hotkeyStatusInfo } from '../hotkeys'
-import { useUpdater } from '../useUpdater'
+import { useHotkeys } from '../composables/useHotkeys'
+import { useUpdater } from '../composables/useUpdater'
 import UpdateDialog from './UpdateDialog.vue'
 
 const props = defineProps({
@@ -12,22 +12,22 @@ const props = defineProps({
 
 const showToast = inject('toast', () => {})
 const {
-  checking: updateChecking,
-  dialogVisible: updateDialogVisible,
-  phase: updatePhase,
-  info: updateInfo,
+  checking,
+  visible,
+  phase,
+  info,
   error: updateError,
-  progress: updateProgress,
-  busy: updateBusy,
-  checkForUpdate,
-  openDialog: openUpdateDialog,
-  closeDialog: closeUpdateDialog,
-  startDownload: downloadUpdate,
-  cancelDownload: cancelUpdateDownload,
-  installUpdate,
+  progress,
+  busy,
+  check,
+  show,
+  hide,
+  download,
+  cancel,
+  install,
 } = useUpdater(showToast)
 
-const appSettings = reactive({
+const settings = reactive({
   version: '',
   autoStart: false,
   doNotDisturb: false,
@@ -35,241 +35,136 @@ const appSettings = reactive({
   hotkeys: [],
 })
 const loaded = ref(false)
-const autoStartSaving = ref(false)
-const doNotDisturbSaving = ref(false)
-const capturingHotkeyAction = ref(null)
-const hotkeySaving = ref(false)
-
+const autoSaving = ref(false)
+const dndSaving = ref(false)
 let pollTimer = null
-let hotkeyStatusRefreshTimer = null
 
-const doNotDisturbHint = computed(() => (
-  appSettings.gameDetected
+const dndHint = computed(() => (
+  settings.gameDetected
     ? '检测到游戏正在运行，已自动开启。'
     : '开启后桌宠不会滑出，也不会主动提问。'
 ))
-const updateButtonText = computed(() => {
-  if (updateChecking.value) return '检查中…'
-  if (updatePhase.value === 'downloading') return '下载中…'
-  if (updatePhase.value === 'verifying') return '校验中…'
-  if (updatePhase.value === 'installing') return '安装中…'
-  if (updateInfo.value && updateInfo.value.hasUpdate) {
-    return updatePhase.value === 'downloaded' ? '安装更新' : '查看更新'
+const updateLabel = computed(() => {
+  if (checking.value) return '检查中…'
+  if (phase.value === 'downloading') return '下载中…'
+  if (phase.value === 'verifying') return '校验中…'
+  if (phase.value === 'installing') return '安装中…'
+  if (info.value && info.value.hasUpdate) {
+    return phase.value === 'downloaded' ? '安装更新' : '查看更新'
   }
   return '检查更新'
 })
-const versionHint = computed(() => {
-  const current = appSettings.version || '未知'
-  if (updateChecking.value) return `当前版本 ${current}，正在检查更新…`
-  const info = updateInfo.value
-  if (info && info.hasUpdate) {
-    if (updatePhase.value === 'downloaded') return `当前版本 ${current}，v${info.latestVersion} 更新包已下载`
-    if (updatePhase.value === 'installing') return `当前版本 ${current}，正在启动安装程序…`
-    if (updatePhase.value === 'downloading' || updatePhase.value === 'verifying') {
-      return `当前版本 ${current}，正在下载 v${info.latestVersion}`
-    }
-    return `当前版本 ${current}，发现 v${info.latestVersion}`
+const versionText = computed(() => {
+  const current = settings.version || '未知'
+  if (checking.value) return `当前版本 ${current}，正在检查更新…`
+  const item = info.value
+  if (!item || !item.hasUpdate) return `当前版本 ${current}`
+  if (phase.value === 'downloaded') return `当前版本 ${current}，v${item.latestVersion} 更新包已下载`
+  if (phase.value === 'installing') return `当前版本 ${current}，正在启动安装程序…`
+  if (phase.value === 'downloading' || phase.value === 'verifying') {
+    return `当前版本 ${current}，正在下载 v${item.latestVersion}`
   }
-  return `当前版本 ${current}`
+  return `当前版本 ${current}，发现 v${item.latestVersion}`
 })
 
-async function refreshAppSettings() {
+// reload 读取设置并更新页面状态；请求失败时抛出错误。
+async function reload() {
   if (!backend) return
-  const settings = await backend.GetAppSettings()
-  appSettings.version = (settings && settings.version) || ''
-  appSettings.autoStart = !!(settings && settings.autoStart)
-  appSettings.doNotDisturb = !!(settings && settings.doNotDisturb)
-  appSettings.gameDetected = !!(settings && settings.gameDetected)
-  appSettings.hotkeys = Array.isArray(settings && settings.hotkeys) ? settings.hotkeys : []
+  const result = await backend.GetAppSettings()
+  settings.version = (result && result.version) || ''
+  settings.autoStart = !!(result && result.autoStart)
+  settings.doNotDisturb = !!(result && result.doNotDisturb)
+  settings.gameDetected = !!(result && result.gameDetected)
+  settings.hotkeys = Array.isArray(result && result.hotkeys) ? result.hotkeys : []
   loaded.value = true
 }
 
-function refreshAppSettingsSafely() {
-  return refreshAppSettings().catch((error) => {
+// reloadSafe 重新读取设置，失败时提示；用于初始化和手动切换标签。
+function reloadSafe() {
+  return reload().catch((error) => {
     console.warn('刷新软件设置失败', error)
     showToast('刷新设置失败：' + errorText(error), 'error')
   })
 }
 
-function refreshAppSettingsSilently() {
-  return refreshAppSettings().catch((error) => {
+// reloadQuiet 重新读取设置，失败时只记录日志；用于轮询。
+function reloadQuiet() {
+  return reload().catch((error) => {
     console.warn('刷新软件设置失败', error)
   })
 }
 
-async function onAutoStartChange(event) {
+// onAutoStart 保存开机自启开关，失败时恢复原状态。
+async function onAutoStart(event) {
   if (!backend) return
   const enabled = event.target.checked
-  autoStartSaving.value = true
+  autoSaving.value = true
   try {
     await backend.SetAutoStart(enabled)
-    appSettings.autoStart = enabled
+    settings.autoStart = enabled
     showToast(enabled ? '已开启开机自启' : '已关闭开机自启')
   } catch (error) {
     event.target.checked = !enabled
     console.warn('开机自启设置失败', error)
     showToast('开机自启设置失败：' + errorText(error), 'error')
   } finally {
-    autoStartSaving.value = false
+    autoSaving.value = false
   }
 }
 
-async function onDoNotDisturbChange(event) {
+// onDnd 保存勿扰模式开关，失败时恢复原状态。
+async function onDnd(event) {
   if (!backend) return
   const enabled = event.target.checked
-  doNotDisturbSaving.value = true
+  dndSaving.value = true
   try {
     await backend.SetDoNotDisturb(enabled)
     showToast(enabled ? '已开启勿扰模式' : '已关闭勿扰模式')
-    await refreshAppSettings()
+    await reload()
   } catch (error) {
     event.target.checked = !enabled
     console.warn('勿扰模式设置失败', error)
     showToast('勿扰模式设置失败：' + errorText(error), 'error')
   } finally {
-    doNotDisturbSaving.value = false
+    dndSaving.value = false
   }
 }
 
-function onUpdateAction() {
-  if (updateInfo.value && updateInfo.value.hasUpdate) openUpdateDialog()
-  else checkForUpdate()
+// onUpdate 在已知更新时打开弹窗，否则发起检查。
+function onUpdate() {
+  if (info.value && info.value.hasUpdate) show()
+  else check()
 }
 
-function isCapturing(item) {
-  return capturingHotkeyAction.value === item.action
-}
-
-function hotkeyRowStatus(item) {
-  if (isCapturing(item)) {
-    return { text: '请按下新的组合键；按 Esc 取消，按 Backspace 清除。', kind: 'is-pending' }
-  }
-  return hotkeyStatusInfo(item)
-}
-
-function hotkeyButtonText(item) {
-  if (isCapturing(item)) return '请按下快捷键…'
-  return item.accelerator || '未设置'
-}
-
-function hotkeyButtonClass(item) {
-  return [
-    'hotkey-key',
-    { 'is-empty': !item.accelerator, 'is-capturing': isCapturing(item) },
-  ]
-}
-
-function hotkeyAriaLabel(item) {
-  if (isCapturing(item)) return `${item.label || '快捷键'}：请按下新的组合键`
-  return `${item.label || '快捷键'}：${item.accelerator || '未设置'}，点击重新录制`
-}
-
-function startHotkeyCapture(action) {
-  if (!backend || hotkeySaving.value || !action) return
-  if (capturingHotkeyAction.value === action) return
-  capturingHotkeyAction.value = action
-}
-
-function scheduleHotkeyStatusRefresh() {
-  clearTimeout(hotkeyStatusRefreshTimer)
-  hotkeyStatusRefreshTimer = setTimeout(() => {
-    hotkeyStatusRefreshTimer = null
-    if (capturingHotkeyAction.value || hotkeySaving.value) return
-    refreshAppSettingsSafely()
-  }, 900)
-}
-
-async function saveHotkey(action, accelerator) {
-  if (!backend) return
-  hotkeySaving.value = true
-  try {
-    await backend.SetHotkey(action, accelerator)
-    showToast(accelerator ? `已保存快捷键：${accelerator}` : '已清除该快捷键')
-    await refreshAppSettings()
-    scheduleHotkeyStatusRefresh()
-  } catch (error) {
-    console.warn('保存快捷键失败', error)
-    showToast('保存快捷键失败：' + errorText(error), 'error')
-  } finally {
-    hotkeySaving.value = false
-  }
-}
-
-function onHotkeyKeydown(event) {
-  if (!capturingHotkeyAction.value) return
-  event.preventDefault()
-  event.stopPropagation()
-  event.stopImmediatePropagation()
-
-  const action = capturingHotkeyAction.value
-  const noModifiers = !event.ctrlKey && !event.altKey && !event.shiftKey && !event.metaKey
-  if (event.key === 'Escape' && noModifiers) {
-    capturingHotkeyAction.value = null
-    return
-  }
-  if (noModifiers && (event.key === 'Backspace' || event.key === 'Delete')) {
-    capturingHotkeyAction.value = null
-    saveHotkey(action, '')
-    return
-  }
-  if (['Control', 'Alt', 'Shift', 'Meta'].includes(event.key)) return
-
-  const accelerator = acceleratorFromKeyEvent(event)
-  if (!accelerator) {
-    showToast('请至少按下一个修饰键（Ctrl / Alt / Shift / Win）和一个主键', 'error')
-    return
-  }
-  capturingHotkeyAction.value = null
-  saveHotkey(action, accelerator)
-}
-
-function onDocumentMousedown(event) {
-  if (!capturingHotkeyAction.value) return
-  if (event.target instanceof Element && event.target.closest('.hotkey-key')) return
-  capturingHotkeyAction.value = null
-}
-
-async function resetHotkeys() {
-  if (!backend || hotkeySaving.value) return
-  if (!window.confirm('确定将所有全局快捷键恢复为默认值吗？')) return
-  capturingHotkeyAction.value = null
-  hotkeySaving.value = true
-  try {
-    await backend.ResetHotkeys()
-    showToast('已恢复默认快捷键')
-    await refreshAppSettings()
-    scheduleHotkeyStatusRefresh()
-  } catch (error) {
-    console.warn('恢复默认快捷键失败', error)
-    showToast('恢复默认快捷键失败：' + errorText(error), 'error')
-  } finally {
-    hotkeySaving.value = false
-  }
-}
+const {
+  recording,
+  saving,
+  isRecording,
+  rowStatus,
+  buttonLabel,
+  buttonClass,
+  ariaLabel,
+  start,
+  reset,
+} = useHotkeys(reload, showToast)
 
 watch(
   () => props.active,
   (active) => {
-    if (active) refreshAppSettingsSafely()
+    if (active) reloadSafe()
   },
 )
 
 onMounted(() => {
-  refreshAppSettingsSafely()
-  document.addEventListener('keydown', onHotkeyKeydown, true)
-  document.addEventListener('mousedown', onDocumentMousedown)
+  reloadSafe()
   pollTimer = setInterval(() => {
-    if (!props.active || doNotDisturbSaving.value || autoStartSaving.value ||
-        capturingHotkeyAction.value || hotkeySaving.value) return
-    refreshAppSettingsSilently()
+    if (!props.active || dndSaving.value || autoSaving.value || recording.value || saving.value) return
+    reloadQuiet()
   }, 3000)
 })
 
 onBeforeUnmount(() => {
-  document.removeEventListener('keydown', onHotkeyKeydown, true)
-  document.removeEventListener('mousedown', onDocumentMousedown)
   clearInterval(pollTimer)
-  clearTimeout(hotkeyStatusRefreshTimer)
 })
 </script>
 
@@ -286,9 +181,9 @@ onBeforeUnmount(() => {
             <input
               id="autoStartToggle"
               type="checkbox"
-              :checked="appSettings.autoStart"
-              :disabled="!loaded || autoStartSaving"
-              @change="onAutoStartChange"
+              :checked="settings.autoStart"
+              :disabled="!loaded || autoSaving"
+              @change="onAutoStart"
             />
             <span class="switch__track"><span class="switch__thumb"></span></span>
           </label>
@@ -296,15 +191,15 @@ onBeforeUnmount(() => {
         <div class="settings-row">
           <div class="settings-row__text">
             <span class="settings-row__label">勿扰模式</span>
-            <span id="doNotDisturbDescription" class="settings-row__hint">{{ doNotDisturbHint }}</span>
+            <span id="doNotDisturbDescription" class="settings-row__hint">{{ dndHint }}</span>
           </div>
           <label class="switch" aria-label="勿扰模式">
             <input
               id="doNotDisturbToggle"
               type="checkbox"
-              :checked="appSettings.doNotDisturb"
-              :disabled="!loaded || appSettings.gameDetected || doNotDisturbSaving"
-              @change="onDoNotDisturbChange"
+              :checked="settings.doNotDisturb"
+              :disabled="!loaded || settings.gameDetected || dndSaving"
+              @change="onDnd"
             />
             <span class="switch__track"><span class="switch__thumb"></span></span>
           </label>
@@ -316,15 +211,15 @@ onBeforeUnmount(() => {
         <div class="settings-row">
           <div class="settings-row__text">
             <span class="settings-row__label">版本更新</span>
-            <span id="appVersionText" class="settings-row__hint">{{ versionHint }}</span>
+            <span id="appVersionText" class="settings-row__hint">{{ versionText }}</span>
           </div>
           <button
             id="btnCheckUpdate"
             class="btn btn--soft btn--sm"
             type="button"
-            :disabled="updateChecking || updateBusy"
-            @click="onUpdateAction"
-          >{{ updateButtonText }}</button>
+            :disabled="checking || busy"
+            @click="onUpdate"
+          >{{ updateLabel }}</button>
         </div>
       </section>
 
@@ -335,14 +230,14 @@ onBeforeUnmount(() => {
             id="btnResetHotkeys"
             class="btn btn--soft btn--sm"
             type="button"
-            :disabled="hotkeySaving"
-            @click="resetHotkeys"
+            :disabled="saving"
+            @click="reset"
           >恢复默认</button>
         </div>
         <div id="hotkeyList" class="hotkey-list" aria-live="polite">
-          <div v-if="!appSettings.hotkeys.length" class="hotkey-empty">暂无快捷键配置</div>
+          <div v-if="!settings.hotkeys.length" class="hotkey-empty">暂无快捷键配置</div>
           <div
-            v-for="item in appSettings.hotkeys"
+            v-for="item in settings.hotkeys"
             :key="item.action"
             class="hotkey-row"
             :data-action="item.action"
@@ -350,19 +245,19 @@ onBeforeUnmount(() => {
             <div class="hotkey-row__text">
               <div class="hotkey-row__label">{{ item.label || '快捷键' }}</div>
               <div v-if="item.description" class="hotkey-row__desc">{{ item.description }}</div>
-              <div class="hotkey-row__status" :class="hotkeyRowStatus(item).kind">
-                {{ hotkeyRowStatus(item).text }}
+              <div class="hotkey-row__status" :class="rowStatus(item).kind">
+                {{ rowStatus(item).text }}
               </div>
             </div>
             <button
               class="hotkey-key"
-              :class="hotkeyButtonClass(item)"
+              :class="buttonClass(item)"
               type="button"
-              :disabled="hotkeySaving"
-              :title="isCapturing(item) ? '按下新的组合键' : '点击重新录制'"
-              :aria-label="hotkeyAriaLabel(item)"
-              @click.stop="startHotkeyCapture(item.action)"
-            >{{ hotkeyButtonText(item) }}</button>
+              :disabled="saving"
+              :title="isRecording(item) ? '按下新的组合键' : '点击重新录制'"
+              :aria-label="ariaLabel(item)"
+              @click.stop="start(item.action)"
+            >{{ buttonLabel(item) }}</button>
           </div>
         </div>
         <p class="settings-hint">点击快捷键后按下新的组合键（至少包含 Ctrl、Alt、Shift、Win 之一）；按 Esc 取消，按 Backspace 清除当前快捷键。</p>
@@ -370,15 +265,15 @@ onBeforeUnmount(() => {
     </div>
 
     <UpdateDialog
-      v-if="updateDialogVisible && updateInfo"
-      :info="updateInfo"
-      :phase="updatePhase"
-      :progress="updateProgress"
+      v-if="visible && info"
+      :info="info"
+      :phase="phase"
+      :progress="progress"
       :error="updateError"
-      @close="closeUpdateDialog"
-      @download="downloadUpdate"
-      @cancel="cancelUpdateDownload"
-      @install="installUpdate"
+      @close="hide"
+      @download="download"
+      @cancel="cancel"
+      @install="install"
     />
   </section>
 </template>

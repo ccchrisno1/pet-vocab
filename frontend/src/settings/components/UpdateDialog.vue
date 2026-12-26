@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onMounted } from 'vue'
 
 import { openExternal } from '../../shared/wails'
+import { formatSize } from '../../shared/utils'
 
 const props = defineProps({
   info: { type: Object, required: true },
@@ -31,7 +32,7 @@ const title = computed(() => {
 const assetMeta = computed(() => {
   const parts = []
   if (props.info.assetName) parts.push(props.info.assetName)
-  if (Number(props.info.assetSize) > 0) parts.push(formatBytes(props.info.assetSize))
+  if (Number(props.info.assetSize) > 0) parts.push(formatSize(props.info.assetSize))
   return parts.join(' · ')
 })
 const progressText = computed(() => {
@@ -39,33 +40,24 @@ const progressText = computed(() => {
   const downloaded = Number(props.progress.downloaded) || 0
   const total = Number(props.progress.total) || 0
   if (total > 0) {
-    return `下载中 ${percent.value}% · ${formatBytes(downloaded)} / ${formatBytes(total)}`
+    return `下载中 ${percent.value}% · ${formatSize(downloaded)} / ${formatSize(total)}`
   }
-  return `已下载 ${formatBytes(downloaded)}`
+  return `已下载 ${formatSize(downloaded)}`
 })
 const dismissText = computed(() => (props.phase === 'error' ? '关闭' : '稍后'))
 
-function formatBytes(value) {
-  let bytes = Number(value) || 0
-  if (bytes <= 0) return '0 B'
-  const units = ['B', 'KB', 'MB', 'GB']
-  let unit = 0
-  while (bytes >= 1024 && unit < units.length - 1) {
-    bytes /= 1024
-    unit += 1
-  }
-  return `${bytes >= 100 || unit === 0 ? bytes.toFixed(0) : bytes.toFixed(1)} ${units[unit]}`
-}
-
+// close 关闭弹窗；下载或安装进行中时忽略。
 function close() {
   if (busy.value) return
   emit('close')
 }
 
+// onBackdrop 点击遮罩时尝试关闭弹窗。
 function onBackdrop() {
   close()
 }
 
+// openRelease 在系统浏览器中打开发布页面。
 function openRelease() {
   openExternal(props.info.releaseUrl)
 }

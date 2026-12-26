@@ -1,7 +1,7 @@
 <script setup>
 import { computed, onBeforeUnmount, ref } from 'vue'
 
-import { formatNextReview } from '../../shared/utils'
+import { formatDue } from '../../shared/utils'
 
 const props = defineProps({
   overview: { type: Object, required: true },
@@ -11,11 +11,13 @@ const emit = defineEmits(['go-about'])
 const tipVisible = ref(false)
 let tipTimer = null
 
+// showTip 显示复习安排说明。
 function showTip() {
   clearTimeout(tipTimer)
   tipVisible.value = true
 }
 
+// hideTipSoon 稍后隐藏说明，便于鼠标从问号移到提示框。
 function hideTipSoon() {
   clearTimeout(tipTimer)
   tipTimer = setTimeout(() => {
@@ -23,6 +25,7 @@ function hideTipSoon() {
   }, 160)
 }
 
+// onHelpKeydown 允许用键盘打开说明。
 function onHelpKeydown(event) {
   if (event.key === 'Enter' || event.key === ' ') {
     event.preventDefault()
@@ -30,12 +33,13 @@ function onHelpKeydown(event) {
   }
 }
 
+// goAbout 关闭说明并通知父组件切换到关于页。
 function goAbout() {
   tipVisible.value = false
   emit('go-about')
 }
 
-const nextReviewText = computed(() => formatNextReview(props.overview.nextReviewAt))
+const nextReviewText = computed(() => formatDue(props.overview.nextReviewAt))
 
 onBeforeUnmount(() => clearTimeout(tipTimer))
 </script>

@@ -19,37 +19,35 @@ import (
 	"time"
 )
 
-func updatePayload() []byte {
+func payload() []byte {
 	return bytes.Repeat([]byte("wordling update payload "), 12000)
 }
 
-func sha256Digest(data []byte) string {
+func digestOf(data []byte) string {
 	sum := sha256.Sum256(data)
 	return "sha256:" + hex.EncodeToString(sum[:])
 }
 
-func testInstallAsset(data []byte, downloadURL string) githubAsset {
-	return githubAsset{
-		Name:               fmt.Sprintf("wordling-%s-installer.exe", runtime.GOARCH),
-		Size:               int64(len(data)),
-		Digest:             sha256Digest(data),
-		BrowserDownloadURL: downloadURL,
+func installerAsset(data []byte, url string) asset {
+	return asset{
+		Name:   fmt.Sprintf("wordling-%s-installer.exe", runtime.GOARCH),
+		Size:   int64(len(data)),
+		Digest: digestOf(data),
+		URL:    url,
 	}
 }
 
-func testRelease(tag string, assets ...githubAsset) githubRelease {
-	return githubRelease{
-		TagName:     tag,
-		Name:        tag,
-		Body:        "test release notes",
-		HTMLURL:     "https://example.test/releases/" + tag,
-		PublishedAt: "2026-01-02T03:04:05Z",
-		Assets:      assets,
+func makeRelease(tag string, assets ...asset) release {
+	return release{
+		Tag:    tag,
+		Notes:  "test release notes",
+		URL:    "https://example.test/releases/" + tag,
+		Assets: assets,
 	}
 }
 
 func TestVersionComparison(t *testing.T) {
-	asset := testInstallAsset([]byte("x"), "https://example.test/installer.exe")
+	item := installerAsset([]byte("x"), "https://example.test/installer.exe")
 	tests := []struct {
 		name    string
 		current string
@@ -65,9 +63,9 @@ func TestVersionComparison(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			info, err := buildUpdateInfo(tt.current, testRelease(tt.latest, asset))
+			info, err := buildInfo(tt.current, makeRelease(tt.latest, item))
 			if err != nil {
-				t.Fatalf("buildUpdateInfo error: %v", err)
+				t.Fatalf("buildInfo error: %v", err)
 			}
 			if info.HasUpdate != tt.want {
 				t.Fatalf("HasUpdate = %v, want %v", info.HasUpdate, tt.want)
@@ -77,44 +75,43 @@ func TestVersionComparison(t *testing.T) {
 }
 
 func TestVersionComparisonRejectsInvalidVersion(t *testing.T) {
-	asset := testInstallAsset([]byte("x"), "https://example.test/installer.exe")
-	if _, err := buildUpdateInfo("not-a-version", testRelease("v0.2.3", asset)); err == nil {
+	item := installerAsset([]byte("x"), "https://example.test/installer.exe")
+	if _, err := buildInfo("not-a-version", makeRelease("v0.2.3", item)); err == nil {
 		t.Fatal("expected invalid current version error")
 	}
-	if _, err := buildUpdateInfo("0.2.2", testRelease("vnext", asset)); err == nil {
+	if _, err := buildInfo("0.2.2", makeRelease("vnext", item)); err == nil {
 		t.Fatal("expected invalid release tag error")
 	}
 }
 
-func TestSelectUpdateAsset(t *testing.T) {
+func TestSelectAsset(t *testing.T) {
 	if runtime.GOARCH != "amd64" {
 		t.Skip("amd64 asset selection test")
 	}
-	assets := []githubAsset{
+	assets := []asset{
 		{Name: "wordling-arm64-installer.exe"},
 		{Name: "wordling-amd64-installer.exe"},
 		{Name: "pet-vocab-amd64-installer.exe"},
 	}
-	asset, ok := selectUpdateAsset(assets)
-	if !ok || asset.Name != "wordling-amd64-installer.exe" {
-		t.Fatalf("selectUpdateAsset = %+v, %v", asset, ok)
+	item, ok := selectAsset(assets)
+	if !ok || item.Name != "wordling-amd64-installer.exe" {
+		t.Fatalf("selectAsset = %+v, %v", item, ok)
 	}
 
-	offline := []githubAsset{{Name: "wordling.exe"}}
-	if _, ok := selectUpdateAsset(offline); ok {
+	if _, ok := selectAsset([]asset{{Name: "wordling.exe"}}); ok {
 		t.Fatal("standalone exe should not be selected as installer")
 	}
 }
 
-func TestBuildUpdateInfoRequiresInstallerAssetWhenUpdating(t *testing.T) {
-	if _, err := buildUpdateInfo("0.2.2", testRelease("v0.2.3")); err == nil {
+func TestBuildInfoRequiresAsset(t *testing.T) {
+	if _, err := buildInfo("0.2.2", makeRelease("v0.2.3")); err == nil {
 		t.Fatal("expected missing asset error when an update is available")
 	}
-	asset := testInstallAsset([]byte("x"), "")
-	if _, err := buildUpdateInfo("0.2.2", testRelease("v0.2.3", asset)); err == nil {
+	item := installerAsset([]byte("x"), "")
+	if _, err := buildInfo("0.2.2", makeRelease("v0.2.3", item)); err == nil {
 		t.Fatal("expected missing download URL error")
 	}
-	info, err := buildUpdateInfo("0.2.2", testRelease("v0.2.1"))
+	info, err := buildInfo("0.2.2", makeRelease("v0.2.1"))
 	if err != nil {
 		t.Fatalf("no-update release should not require asset: %v", err)
 	}
@@ -123,43 +120,43 @@ func TestBuildUpdateInfoRequiresInstallerAssetWhenUpdating(t *testing.T) {
 	}
 }
 
-func TestParseSHA256Digest(t *testing.T) {
+func TestParseDigest(t *testing.T) {
 	valid := "sha256:" + strings.Repeat("ab", 32)
-	hash, err := parseSHA256Digest(valid)
+	hash, err := parseDigest(valid)
 	if err != nil {
-		t.Fatalf("parseSHA256Digest(valid) error: %v", err)
+		t.Fatalf("parseDigest(valid) error: %v", err)
 	}
 	if hash != strings.Repeat("ab", 32) {
 		t.Fatalf("hash = %q", hash)
 	}
-	if _, err := parseSHA256Digest("md5:1234"); err == nil {
+	if _, err := parseDigest("md5:1234"); err == nil {
 		t.Fatal("expected unsupported digest format error")
 	}
-	if _, err := parseSHA256Digest("sha256:1234"); err == nil {
+	if _, err := parseDigest("sha256:1234"); err == nil {
 		t.Fatal("expected invalid digest length error")
 	}
 }
 
-func TestFetchLatestReleaseErrors(t *testing.T) {
+func TestFetchReleaseErrors(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, `{"message":"rate limited"}`, http.StatusForbidden)
 	}))
 	defer server.Close()
 
-	_, err := fetchLatestRelease(context.Background(), server.Client(), server.URL)
+	_, err := fetchRelease(context.Background(), server.Client(), server.URL)
 	if err == nil || !strings.Contains(err.Error(), "HTTP 403") || !strings.Contains(err.Error(), "rate limited") {
 		t.Fatalf("unexpected error: %v", err)
 	}
 }
 
 func TestUpdateCheckAndDownloadWorkflow(t *testing.T) {
-	data := updatePayload()
-	var release githubRelease
+	data := payload()
+	var rel release
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/releases/latest":
 			w.Header().Set("Content-Type", "application/json")
-			_ = json.NewEncoder(w).Encode(release)
+			_ = json.NewEncoder(w).Encode(rel)
 		case "/installer.exe":
 			w.Header().Set("Content-Length", strconv.Itoa(len(data)))
 			_, _ = w.Write(data)
@@ -169,15 +166,15 @@ func TestUpdateCheckAndDownloadWorkflow(t *testing.T) {
 	}))
 	defer server.Close()
 
-	release = testRelease("v9.9.9", testInstallAsset(data, server.URL+"/installer.exe"))
+	rel = makeRelease("v9.9.9", installerAsset(data, server.URL+"/installer.exe"))
 	a, _ := newTestApp(t)
-	a.updateAPIURL = server.URL + "/releases/latest"
-	a.updateDir = t.TempDir()
-	a.updateHTTPClientOverride = server.Client()
+	a.update.endpoint = server.URL + "/releases/latest"
+	a.update.dir = t.TempDir()
+	a.update.client = server.Client()
 
-	info, err := a.CheckForUpdate()
+	info, err := a.CheckUpdate()
 	if err != nil {
-		t.Fatalf("CheckForUpdate error: %v", err)
+		t.Fatalf("CheckUpdate error: %v", err)
 	}
 	if !info.HasUpdate {
 		t.Fatal("expected update available")
@@ -188,7 +185,7 @@ func TestUpdateCheckAndDownloadWorkflow(t *testing.T) {
 	if info.LatestVersion != "9.9.9" {
 		t.Fatalf("latest version = %q", info.LatestVersion)
 	}
-	if info.AssetSize != int64(len(data)) || info.Digest != sha256Digest(data) {
+	if info.AssetSize != int64(len(data)) || info.Digest != digestOf(data) {
 		t.Fatalf("asset metadata = %d / %q", info.AssetSize, info.Digest)
 	}
 	if info.Downloaded {
@@ -198,7 +195,7 @@ func TestUpdateCheckAndDownloadWorkflow(t *testing.T) {
 	if err := a.DownloadUpdate(); err != nil {
 		t.Fatalf("DownloadUpdate error: %v", err)
 	}
-	path, err := a.updateFileDestination(info)
+	path, err := a.update.filePath(info)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -210,9 +207,9 @@ func TestUpdateCheckAndDownloadWorkflow(t *testing.T) {
 		t.Fatal("downloaded update content mismatch")
 	}
 
-	info, err = a.CheckForUpdate()
+	info, err = a.CheckUpdate()
 	if err != nil {
-		t.Fatalf("second CheckForUpdate error: %v", err)
+		t.Fatalf("second CheckUpdate error: %v", err)
 	}
 	if !info.Downloaded {
 		t.Fatal("existing valid download should be reported as downloaded")
@@ -235,13 +232,13 @@ func TestInstallUpdateRejectsWithoutDownload(t *testing.T) {
 
 func TestInstallUpdateRejectsCorruptedDownload(t *testing.T) {
 	a, _ := newTestApp(t)
-	a.updateDir = t.TempDir()
+	a.update.dir = t.TempDir()
 	info := UpdateInfo{
 		LatestVersion: "9.9.9",
 		HasUpdate:     true,
 		Digest:        "sha256:" + strings.Repeat("0", 64),
 	}
-	path, err := a.updateFileDestination(info)
+	path, err := a.update.filePath(info)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -249,30 +246,29 @@ func TestInstallUpdateRejectsCorruptedDownload(t *testing.T) {
 		t.Fatal(err)
 	}
 	info.AssetSize = int64(len("corrupted"))
-	a.updateMu.Lock()
-	a.updateInfo = info
-	a.updateInfoReady = true
-	a.updateDownloadedPath = path
-	a.updateMu.Unlock()
+	a.update.mu.Lock()
+	a.update.info = info
+	a.update.path = path
+	a.update.mu.Unlock()
 
 	if err := a.InstallUpdate(); err == nil || !strings.Contains(err.Error(), "损坏") {
 		t.Fatalf("InstallUpdate error = %v, want corruption error", err)
 	}
-	a.updateMu.Lock()
-	installing := a.updateInstalling
-	a.updateMu.Unlock()
+	a.update.mu.Lock()
+	installing := a.update.installing
+	a.update.mu.Unlock()
 	if installing {
-		t.Fatal("updateInstalling should reset after failed validation")
+		t.Fatal("installing should reset after failed validation")
 	}
 }
 
 func TestDownloadUpdateVerifiesIntegrityAndCleansPartialFile(t *testing.T) {
-	data := updatePayload()
-	var release githubRelease
+	data := payload()
+	var rel release
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/releases/latest":
-			_ = json.NewEncoder(w).Encode(release)
+			_ = json.NewEncoder(w).Encode(rel)
 		case "/installer.exe":
 			_, _ = w.Write(data)
 		default:
@@ -281,21 +277,21 @@ func TestDownloadUpdateVerifiesIntegrityAndCleansPartialFile(t *testing.T) {
 	}))
 	defer server.Close()
 
-	badAsset := testInstallAsset(data, server.URL+"/installer.exe")
-	badAsset.Digest = "sha256:" + strings.Repeat("f", 64)
-	release = testRelease("v9.9.9", badAsset)
+	bad := installerAsset(data, server.URL+"/installer.exe")
+	bad.Digest = "sha256:" + strings.Repeat("f", 64)
+	rel = makeRelease("v9.9.9", bad)
 	a, _ := newTestApp(t)
-	a.updateAPIURL = server.URL + "/releases/latest"
-	a.updateDir = t.TempDir()
-	a.updateHTTPClientOverride = server.Client()
+	a.update.endpoint = server.URL + "/releases/latest"
+	a.update.dir = t.TempDir()
+	a.update.client = server.Client()
 
-	if _, err := a.CheckForUpdate(); err != nil {
-		t.Fatalf("CheckForUpdate error: %v", err)
+	if _, err := a.CheckUpdate(); err != nil {
+		t.Fatalf("CheckUpdate error: %v", err)
 	}
 	if err := a.DownloadUpdate(); err == nil || !strings.Contains(err.Error(), "SHA-256") {
 		t.Fatalf("DownloadUpdate error = %v, want SHA-256 failure", err)
 	}
-	entries, err := os.ReadDir(a.updateDir)
+	entries, err := os.ReadDir(a.update.dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -304,31 +300,31 @@ func TestDownloadUpdateVerifiesIntegrityAndCleansPartialFile(t *testing.T) {
 	}
 }
 
-func TestDownloadUpdateFileProgressAndVerification(t *testing.T) {
-	data := updatePayload()
+func TestDownloadFileProgress(t *testing.T) {
+	data := payload()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Length", strconv.Itoa(len(data)))
 		_, _ = w.Write(data)
 	}))
 	defer server.Close()
 
-	partPath := filepath.Join(t.TempDir(), "update.exe.part")
+	path := filepath.Join(t.TempDir(), "update.exe.part")
 	info := UpdateInfo{
 		DownloadURL: server.URL,
 		AssetSize:   int64(len(data)),
-		Digest:      sha256Digest(data),
+		Digest:      digestOf(data),
 	}
 	var phases []string
-	err := downloadUpdateFile(context.Background(), server.Client(), info, partPath, func(progress UpdateProgress) {
+	err := downloadFile(context.Background(), server.Client(), info, path, func(progress UpdateProgress) {
 		phases = append(phases, progress.Phase)
 	})
 	if err != nil {
-		t.Fatalf("downloadUpdateFile error: %v", err)
+		t.Fatalf("downloadFile error: %v", err)
 	}
 	if len(phases) < 3 || phases[0] != "downloading" || phases[len(phases)-1] != "verifying" {
 		t.Fatalf("unexpected progress phases: %v", phases)
 	}
-	got, err := os.ReadFile(partPath)
+	got, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -337,48 +333,48 @@ func TestDownloadUpdateFileProgressAndVerification(t *testing.T) {
 	}
 }
 
-func TestDownloadUpdateFileSizeMismatch(t *testing.T) {
+func TestDownloadFileSizeMismatch(t *testing.T) {
 	data := []byte("small update")
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write(data)
 	}))
 	defer server.Close()
 
-	partPath := filepath.Join(t.TempDir(), "update.exe.part")
+	path := filepath.Join(t.TempDir(), "update.exe.part")
 	info := UpdateInfo{
 		DownloadURL: server.URL,
 		AssetSize:   int64(len(data) + 100),
-		Digest:      sha256Digest(data),
+		Digest:      digestOf(data),
 	}
-	err := downloadUpdateFile(context.Background(), server.Client(), info, partPath, nil)
+	err := downloadFile(context.Background(), server.Client(), info, path, nil)
 	if err == nil || !strings.Contains(err.Error(), "大小不匹配") {
-		t.Fatalf("downloadUpdateFile error = %v, want size mismatch", err)
+		t.Fatalf("downloadFile error = %v, want size mismatch", err)
 	}
 }
 
-func TestDownloadUpdateFileCanceled(t *testing.T) {
+func TestDownloadFileCanceled(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	data := []byte("canceled")
 	info := UpdateInfo{
 		DownloadURL: "http://127.0.0.1:1/update.exe",
 		AssetSize:   int64(len(data)),
-		Digest:      sha256Digest(data),
+		Digest:      digestOf(data),
 	}
-	err := downloadUpdateFile(ctx, http.DefaultClient, info, filepath.Join(t.TempDir(), "update.exe.part"), nil)
+	err := downloadFile(ctx, http.DefaultClient, info, filepath.Join(t.TempDir(), "update.exe.part"), nil)
 	if !errors.Is(err, context.Canceled) && !strings.Contains(err.Error(), "context canceled") {
-		t.Fatalf("downloadUpdateFile error = %v, want canceled", err)
+		t.Fatalf("downloadFile error = %v, want canceled", err)
 	}
 }
 
 func TestDownloadUpdateCanBeCanceled(t *testing.T) {
-	data := updatePayload()
+	data := payload()
 	started := make(chan struct{})
-	var release githubRelease
+	var rel release
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/releases/latest":
-			_ = json.NewEncoder(w).Encode(release)
+			_ = json.NewEncoder(w).Encode(rel)
 		case "/installer.exe":
 			w.Header().Set("Content-Length", strconv.Itoa(len(data)))
 			_, _ = w.Write(data[:1024])
@@ -393,13 +389,13 @@ func TestDownloadUpdateCanBeCanceled(t *testing.T) {
 	}))
 	defer server.Close()
 
-	release = testRelease("v9.9.9", testInstallAsset(data, server.URL+"/installer.exe"))
+	rel = makeRelease("v9.9.9", installerAsset(data, server.URL+"/installer.exe"))
 	a, _ := newTestApp(t)
-	a.updateAPIURL = server.URL + "/releases/latest"
-	a.updateDir = t.TempDir()
-	a.updateHTTPClientOverride = server.Client()
-	if _, err := a.CheckForUpdate(); err != nil {
-		t.Fatalf("CheckForUpdate error: %v", err)
+	a.update.endpoint = server.URL + "/releases/latest"
+	a.update.dir = t.TempDir()
+	a.update.client = server.Client()
+	if _, err := a.CheckUpdate(); err != nil {
+		t.Fatalf("CheckUpdate error: %v", err)
 	}
 
 	errCh := make(chan error, 1)
@@ -411,7 +407,7 @@ func TestDownloadUpdateCanBeCanceled(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("download did not start")
 	}
-	a.CancelUpdateDownload()
+	a.CancelUpdate()
 	select {
 	case err := <-errCh:
 		if err == nil || !strings.Contains(err.Error(), "取消") {
@@ -420,7 +416,7 @@ func TestDownloadUpdateCanBeCanceled(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("DownloadUpdate did not stop after cancellation")
 	}
-	entries, err := os.ReadDir(a.updateDir)
+	entries, err := os.ReadDir(a.update.dir)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -7,14 +7,13 @@ import (
 	"testing"
 )
 
-func TestUpdateInstallHelperScriptIsPresent(t *testing.T) {
-	if !strings.Contains(updateInstallHelperScript, "Start-Process -FilePath $installer") {
-		t.Fatal("helper script should launch the installer")
+func TestInstallerHelperScript(t *testing.T) {
+	if !strings.Contains(helperScript, "Start-Process -FilePath $installer") {
+		t.Fatal("helperScript should launch the installer")
 	}
-	if !strings.Contains(updateInstallHelperScript, "WORDLING_UPDATE_WAIT_PET") {
-		t.Fatal("helper script should wait for the pet process")
-	}
-	if !strings.Contains(updateInstallHelperScript, "WORDLING_UPDATE_WAIT_SETTINGS") {
-		t.Fatal("helper script should wait for the settings process")
+	for _, name := range []string{"WORDLING_PET_PID", "WORDLING_SETTINGS_PID", "WORDLING_INSTALLER"} {
+		if !strings.Contains(helperScript, name) {
+			t.Fatalf("helperScript should reference %s", name)
+		}
 	}
 }

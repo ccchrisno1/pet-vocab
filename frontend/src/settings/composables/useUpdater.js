@@ -1,14 +1,18 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 
-import { backend, errorText, onEvent } from '../shared/wails'
+import { backend, errorText, onEvent } from '../../shared/wails'
 
+/**
+ * useUpdater 管理更新检查和更新包的生命周期。
+ * showToast(text, kind) 用于展示结果；返回弹窗状态、进度和检查/下载/安装操作。
+ */
 export function useUpdater(showToast) {
   const checking = ref(false)
-  const dialogVisible = ref(false)
+  const visible = ref(false)
   const phase = ref('idle')
   const info = ref(null)
   const error = ref('')
-  const cancelRequested = ref(false)
+  const canceled = ref(false)
   const progress = reactive({
     phase: '',
     downloaded: 0,
@@ -16,14 +20,14 @@ export function useUpdater(showToast) {
     percent: 0,
   })
 
-  let progressOff = () => {}
+  let off = () => {}
 
   const busy = computed(() => (
     phase.value === 'downloading' || phase.value === 'verifying' || phase.value === 'installing'
   ))
-  const canCancel = computed(() => phase.value === 'downloading')
 
-  function onUpdateProgress(payload) {
+  // onProgress 更新进度，并同步 downloading/verifying/downloaded 阶段。
+  function onProgress(payload) {
     if (!payload) return
     progress.phase = payload.phase || ''
     progress.downloaded = Number(payload.downloaded) || 0
@@ -35,16 +39,17 @@ export function useUpdater(showToast) {
     }
   }
 
-  async function checkForUpdate() {
+  // check 查询最新版本；有更新时打开弹窗并保留版本信息。
+  async function check() {
     if (!backend || checking.value || busy.value) return
     checking.value = true
     error.value = ''
     try {
-      const result = await backend.CheckForUpdate()
+      const result = await backend.CheckUpdate()
       info.value = result
       if (result && result.hasUpdate) {
         phase.value = result.downloaded ? 'downloaded' : 'available'
-        dialogVisible.value = true
+        visible.value = true
       } else {
         phase.value = 'idle'
         const latest = result && result.latestVersion ? ` v${result.latestVersion}` : ''
@@ -58,19 +63,22 @@ export function useUpdater(showToast) {
     }
   }
 
-  function openDialog() {
-    if (info.value && info.value.hasUpdate) dialogVisible.value = true
+  // show 在已知有更新时重新打开更新弹窗。
+  function show() {
+    if (info.value && info.value.hasUpdate) visible.value = true
   }
 
-  function closeDialog() {
+  // hide 关闭更新弹窗；下载或安装进行中时忽略。
+  function hide() {
     if (busy.value) return
-    dialogVisible.value = false
+    visible.value = false
   }
 
-  async function startDownload() {
+  // download 下载已检查到的更新包；成功后 phase 变为 downloaded。
+  async function download() {
     if (!backend || !info.value || !info.value.hasUpdate || busy.value) return
     error.value = ''
-    cancelRequested.value = false
+    canceled.value = false
     phase.value = 'downloading'
     progress.phase = 'downloading'
     progress.downloaded = 0
@@ -84,7 +92,7 @@ export function useUpdater(showToast) {
       if (!progress.total) progress.total = Number(info.value.assetSize) || 0
       showToast('更新包已下载并校验完成')
     } catch (err) {
-      if (cancelRequested.value) {
+      if (canceled.value) {
         phase.value = 'available'
         error.value = ''
         progress.phase = ''
@@ -99,13 +107,14 @@ export function useUpdater(showToast) {
     }
   }
 
-  function cancelDownload() {
+  function cancel() {
     if (!backend || phase.value !== 'downloading') return
-    cancelRequested.value = true
-    backend.CancelUpdateDownload()
+    canceled.value = true
+    backend.CancelUpdate()
   }
 
-  async function installUpdate() {
+  // install 启动安装程序；失败时回到 downloaded 状态并保留错误提示。
+  async function install() {
     if (!backend || !info.value || !info.value.hasUpdate || phase.value !== 'downloaded') return
     error.value = ''
     phase.value = 'installing'
@@ -120,27 +129,26 @@ export function useUpdater(showToast) {
   }
 
   onMounted(() => {
-    progressOff = onEvent('update:progress', onUpdateProgress)
+    off = onEvent('update:progress', onProgress)
   })
 
   onBeforeUnmount(() => {
-    progressOff?.()
+    off?.()
   })
 
   return {
     checking,
-    dialogVisible,
+    visible,
     phase,
     info,
     error,
     progress,
     busy,
-    canCancel,
-    checkForUpdate,
-    openDialog,
-    closeDialog,
-    startDownload,
-    cancelDownload,
-    installUpdate,
+    check,
+    show,
+    hide,
+    download,
+    cancel,
+    install,
   }
 }

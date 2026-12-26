@@ -1,4 +1,4 @@
-export const HOTKEY_CODE_KEYS = (() => {
+const codeKeys = (() => {
   const keys = {}
   for (let c = 65; c <= 90; c++) {
     const letter = String.fromCharCode(c)
@@ -17,15 +17,17 @@ export const HOTKEY_CODE_KEYS = (() => {
   return keys
 })()
 
-export function hotkeyStatusInfo(item) {
+// hotkeyStatus 返回快捷键状态文本和样式类；item 为后端配置项。
+export function hotkeyStatus(item) {
   if (!item || !item.accelerator) return { text: '未设置，不会触发', kind: 'is-empty' }
   if (item.error) return { text: `未生效：${item.error}`, kind: 'is-error' }
   if (item.registered) return { text: '已生效', kind: 'is-ok' }
   return { text: '等待桌宠生效…', kind: 'is-pending' }
 }
 
-export function acceleratorFromKeyEvent(event) {
-  const key = HOTKEY_CODE_KEYS[event.code]
+// keyToAccelerator 将 KeyboardEvent 转为 Ctrl+Shift+W 形式；缺少修饰键或不支持按键时返回空字符串。
+export function keyToAccelerator(event) {
+  const key = codeKeys[event.code]
   if (!key) return ''
   const modifiers = []
   if (event.ctrlKey) modifiers.push('Ctrl')

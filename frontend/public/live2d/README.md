@@ -23,17 +23,17 @@ Haru 属于 Live2D 免费提供的示例素材，使用前需确认并遵守：
 
 1. 准备一个 **Cubism 3 / 4 导出的模型**（目录内有 `xxx.model3.json`、`xxx.moc3`、贴图、表情、动作、物理等文件）。
 2. 把整个模型目录放到 `frontend/public/live2d/你的模型名/`，不要只复制 `.moc3` 文件。
-3. 打开 `frontend/src/pet/App.vue`，把 `LIVE2D_MODEL_URL` 改成新的入口路径，例如：
+3. 打开 `frontend/src/pet/live2d.js`，把 `MODEL_URL` 改成新的入口路径，例如：
 
    ```js
-   const LIVE2D_MODEL_URL = '/live2d/你的模型名/你的模型名.model3.json';
+   const MODEL_URL = '/live2d/你的模型名/你的模型名.model3.json';
    ```
 
 4. 打开新模型的 `xxx.model3.json`，查看：
    - `FileReferences.Expressions` 里的 `Name`：表情名
    - `FileReferences.Motions` 里的键名：动作组名
 
-   在 `frontend/src/pet/App.vue` 中修改 `LIVE2D_EXPRESSIONS` 和 `applyLive2DState()` 里的 `expression(...)` / `motion(...)` 名称。新模型没有某个动作时可以先不调用它。
+   在 `frontend/src/pet/live2d.js` 中修改 `EXPRESSIONS` 和 `MOTIONS`。新模型没有某个状态时，可以不配置对应的表情或动作。
 5. 如果新模型的宽高比例不同，调整：
    - `frontend/src/pet/pet.css` 的 `.pet` 宽度和高度
    - `app.go` 的 `idleWindowHeight`（必要时也调 `idleWindowWidth`）
@@ -51,4 +51,4 @@ Haru 属于 Live2D 免费提供的示例素材，使用前需确认并遵守：
 | `happy` | `F05` | `TapBody` |
 | `sad` | `F04` | 保持当前动作 |
 
-这些对应关系都在 `frontend/src/pet/App.vue` 的 `LIVE2D_EXPRESSIONS` 和 `applyLive2DState()` 中，可按新模型自由调整。
+这些对应关系都在 `frontend/src/pet/live2d.js` 的 `EXPRESSIONS` 和 `MOTIONS` 中，可按新模型自由调整。

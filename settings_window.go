@@ -24,8 +24,7 @@ func (a *App) QuitApp() {
 	}
 }
 
-// OpenPetContextMenu 在桌宠窗口弹出原生右键菜单：开始复习 / 设置 / 退出。
-// 菜单命令由 Win32 TrackPopupMenu 返回，用户点击后阻塞结束。
+// OpenPetContextMenu 在桌宠窗口弹出原生右键菜单。
 func (a *App) OpenPetContextMenu() {
 	if a.settingsOnly {
 		return
@@ -56,9 +55,7 @@ func (a *App) handlePetMenuCommand(cmd int) {
 	}
 }
 
-// OpenSettings 打开（或激活）设置窗口。
-// Wails v2 单个进程只有一个窗口，所以这里启动同一个 exe 的第二个进程（设置模式），
-// 得到真正的独立窗口：标准标题栏、可缩放、可最小化/关闭，也不受桌宠透明穿透影响。
+// OpenSettings 启动设置窗口子进程，已有窗口时将其带到前台。
 func (a *App) OpenSettings() error {
 	if a.settingsOnly {
 		return nil
@@ -68,7 +65,6 @@ func (a *App) OpenSettings() error {
 	defer a.settingsMu.Unlock()
 
 	if a.settingsProc != nil {
-		// 子进程仍在运行：把已有设置窗口带到前台。
 		platform.ActivateWindowByTitle(settingsWindowTitle)
 		return nil
 	}
@@ -99,8 +95,7 @@ func (a *App) OpenSettings() error {
 	return nil
 }
 
-// settingsChildEnv 构造设置子进程的环境变量：
-// 继承 assetdir / loglevel 等 Wails dev 环境，但去掉 devserver，避免和主进程争抢端口。
+// settingsChildEnv 构造设置子进程的环境变量，移除开发服务器和模式相关变量。
 func settingsChildEnv() []string {
 	env := os.Environ()
 	out := make([]string, 0, len(env)+2)

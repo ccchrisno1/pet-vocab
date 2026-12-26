@@ -32,8 +32,10 @@ wordling/
 ├── settings_window.go      # 设置子进程、右键菜单与退出
 ├── pet_window.go           # 桌宠命中测试与宠物矩形桥接
 ├── version.go              # 从 wails.json 读取当前版本号
-├── updater.go              # GitHub Release 检查、版本比较、下载与完整性校验
-├── updater_install_windows.go # 更新安装辅助进程与 NSIS 安装交接
+├── updater.go              # 更新状态与检查、下载、安装入口
+├── updater_release.go      # GitHub Release、版本比较与资产选择
+├── updater_file.go         # 更新包下载、摘要与文件校验
+├── updater_install_windows.go # 安装辅助进程与 NSIS 安装交接
 ├── paths.go                # 用户数据目录、数据库路径与旧库迁移
 ├── wails.json / go.mod
 ├── internal/
@@ -67,11 +69,10 @@ wordling/
 │   │   ├── live2d/README.md # 模型来源、许可与替换新模型的说明
 │   │   └── vendor/live2d/  # PIXI.js + pixi-live2d-display + Cubism Core
 │   ├── src/
-│   │   ├── pet/            # 桌宠窗口：App.vue、样式与入口（测验卡、快速添加、Live2D）
-│   │   ├── settings/       # 设置窗口：App.vue、组件、样式与入口
+│   │   ├── pet/            # 桌宠窗口：App.vue、Live2D/测验/快速添加逻辑
+│   │   ├── settings/       # 设置窗口：App.vue、组件与 composables
 │   │   └── shared/         # Wails 桥接、通用工具
-│   ├── dist/               # Vite 构建产物（自动生成，打包时嵌入 exe）
-│   └── wailsjs/            # Wails 自动生成的前端绑定
+│   └── dist/               # Vite 构建产物（自动生成，打包时嵌入 exe）
 └── sample_words.csv        # 示例词库（可导入）
 ```
 
@@ -96,6 +97,7 @@ wails build
 > `wails dev` 使用 `vite build --watch` 持续重建前端并刷新窗口。
 > 如果只运行 `go test ./...`，需要先执行一次 `cd frontend && npm install && npm run build`。
 > 前端构建需要 Node.js 20.19+（当前使用 Vite 7）。
+> Wails 构建会在 `frontend/wailsjs` 生成绑定文件，该目录已忽略；前端通过 `window.go` 直接调用后端。
 > 桌宠使用 Live2D 演示模型 Haru；替换模型的方法见 `frontend/public/live2d/README.md`。
 
 ## 使用

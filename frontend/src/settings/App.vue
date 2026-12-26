@@ -7,8 +7,15 @@ import AppSettingsPanel from './components/AppSettingsPanel.vue'
 import PlanPanel from './components/PlanPanel.vue'
 import WordsPanel from './components/WordsPanel.vue'
 
-const activeTab = ref('plan')
-const settingsBody = ref(null)
+const tabs = [
+  { id: 'plan', label: '复习计划' },
+  { id: 'words', label: '单词库', badge: true },
+  { id: 'app', label: '软件设置' },
+  { id: 'about', label: '关于' },
+]
+
+const tab = ref('plan')
+const body = ref(null)
 const overview = reactive({
   stages: [],
   totalWords: 0,
@@ -18,61 +25,51 @@ const overview = reactive({
   petName: 'Haru',
 })
 const toast = reactive({ visible: false, text: '', kind: 'ok' })
-let toastTimer = null
+let timer = null
 
-const totalWords = computed(() => Number(overview.totalWords) || 0)
+const wordCount = computed(() => Number(overview.totalWords) || 0)
 
+// showToast 显示提示；text 为内容，kind 为 'error' 时使用错误样式。
 function showToast(text, kind = 'ok') {
-  clearTimeout(toastTimer)
+  clearTimeout(timer)
   toast.text = text
   toast.kind = kind
   toast.visible = true
-  toastTimer = setTimeout(() => {
+  timer = setTimeout(() => {
     toast.visible = false
   }, 2600)
 }
 
 provide('toast', showToast)
 
-async function refreshOverview() {
+// loadPlan 读取复习计划；失败时保留上次数据并提示错误。
+async function loadPlan() {
   if (!backend) return
-  const data = await backend.GetReviewOverview()
-  overview.stages = Array.isArray(data && data.stages) ? data.stages : []
-  overview.totalWords = Number(data && data.totalWords) || 0
-  overview.masteredWords = Number(data && data.masteredWords) || 0
-  overview.nextReviewAt = Number(data && data.nextReviewAt) || 0
-  overview.dueWords = Number(data && data.dueWords) || 0
-  overview.petName = (data && data.petName) || 'Haru'
-}
-
-function refreshOverviewSafely() {
-  return refreshOverview().catch((error) => {
+  try {
+    const data = await backend.GetReviewOverview()
+    overview.stages = Array.isArray(data && data.stages) ? data.stages : []
+    overview.totalWords = Number(data && data.totalWords) || 0
+    overview.masteredWords = Number(data && data.masteredWords) || 0
+    overview.nextReviewAt = Number(data && data.nextReviewAt) || 0
+    overview.dueWords = Number(data && data.dueWords) || 0
+    overview.petName = (data && data.petName) || 'Haru'
+  } catch (error) {
     console.warn('读取复习计划失败', error)
     showToast('读取复习计划失败：' + errorText(error), 'error')
-  })
+  }
 }
 
+// selectTab 切换标签并重置滚动位置；计划页和关于页会刷新计划数据。
 function selectTab(name) {
-  activeTab.value = name
-  if (settingsBody.value) settingsBody.value.scrollTop = 0
-  if (name === 'plan' || name === 'about') refreshOverviewSafely()
+  tab.value = name
+  if (body.value) body.value.scrollTop = 0
+  if (name === 'plan' || name === 'about') loadPlan()
 }
 
-function goAbout() {
-  activeTab.value = 'about'
-  if (settingsBody.value) settingsBody.value.scrollTop = 0
-}
-
-function onWordsChanged() {
-  refreshOverviewSafely()
-}
-
-onMounted(() => {
-  refreshOverviewSafely()
-})
+onMounted(loadPlan)
 
 onBeforeUnmount(() => {
-  clearTimeout(toastTimer)
+  clearTimeout(timer)
 })
 </script>
 
@@ -87,46 +84,25 @@ onBeforeUnmount(() => {
 
     <nav class="settings__tabs" role="tablist" aria-label="设置分类">
       <button
+        v-for="item in tabs"
+        :key="item.id"
         class="tab"
-        :class="{ 'is-active': activeTab === 'plan' }"
-        data-tab="plan"
+        :class="{ 'is-active': tab === item.id }"
+        :data-tab="item.id"
         role="tab"
-        :aria-selected="activeTab === 'plan'"
-        @click="selectTab('plan')"
-      >复习计划</button>
-      <button
-        class="tab"
-        :class="{ 'is-active': activeTab === 'words' }"
-        data-tab="words"
-        role="tab"
-        :aria-selected="activeTab === 'words'"
-        @click="selectTab('words')"
+        :aria-selected="tab === item.id"
+        @click="selectTab(item.id)"
       >
-        单词库 <span id="wordCount" class="tab__badge">{{ totalWords }}</span>
+        {{ item.label }}
+        <span v-if="item.badge" id="wordCount" class="tab__badge">{{ wordCount }}</span>
       </button>
-      <button
-        class="tab"
-        :class="{ 'is-active': activeTab === 'app' }"
-        data-tab="app"
-        role="tab"
-        :aria-selected="activeTab === 'app'"
-        @click="selectTab('app')"
-      >软件设置</button>
-      <button
-        class="tab"
-        :class="{ 'is-active': activeTab === 'about' }"
-        data-tab="about"
-        role="tab"
-        :aria-selected="activeTab === 'about'"
-        @click="selectTab('about')"
-      >关于</button>
     </nav>
 
-    <div id="settingsBody" ref="settingsBody" class="settings__body">
-      <PlanPanel v-show="activeTab === 'plan'" :overview="overview" @go-about="goAbout" />
-      <WordsPanel v-show="activeTab === 'words'" :active="activeTab === 'words'" @changed="onWordsChanged" />
-      <AppSettingsPanel v-show="activeTab === 'app'" :active="activeTab === 'app'" />
-      <AboutPanel v-show="activeTab === 'about'" :overview="overview" />
+    <div id="settingsBody" ref="body" class="settings__body">
+      <PlanPanel v-show="tab === 'plan'" :overview="overview" @go-about="selectTab('about')" />
+      <WordsPanel v-show="tab === 'words'" :active="tab === 'words'" @changed="loadPlan" />
+      <AppSettingsPanel v-show="tab === 'app'" :active="tab === 'app'" />
+      <AboutPanel v-show="tab === 'about'" :overview="overview" />
     </div>
 
     <div

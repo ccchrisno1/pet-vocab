@@ -63,6 +63,7 @@ func (a *App) currentCardLocked() *ebbinghaus.Card {
 	return a.session.cards[a.session.index]
 }
 
+// currentCard 加锁返回当前待答卡；没有进行中的复习时返回 nil。
 func (a *App) currentCard() *ebbinghaus.Card {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -262,8 +263,7 @@ func (a *App) StartReview() bool {
 	return a.showReviewBatch(batch, "开始复习")
 }
 
-// NextQuizWord 前端的答对反馈播放完后调用：切到组内下一个单词。
-// 返回 true 表示已经推送下一张卡；返回 false 表示这一组复习结束。
+// NextQuizWord 切到同一单词的下一词性或组内下一单词；返回 true 表示已推送新卡。
 func (a *App) NextQuizWord() bool {
 	a.mu.Lock()
 	if a.session == nil {
@@ -271,8 +271,6 @@ func (a *App) NextQuizWord() bool {
 		return false
 	}
 	a.session.answered = false
-	// 同一个单词选择了多个词性时，先依次问完这个词的各个词性。
-	// 这时仍然停留在同一张单词卡上，组内“第 x / y 个单词”的进度不变。
 	if a.session.promptIndex+1 < len(a.session.prompts) {
 		a.session.promptIndex++
 		source := a.session.source
@@ -426,7 +424,7 @@ func (a *App) cancelQuizContainingWord(word string) bool {
 	return found
 }
 
-// GetReviewOverview 返回设置页“复习计划”所需的内置节奏和整体进度。
+// GetReviewOverview 返回复习计划数据；DueWords 是下一组待复习数量。
 func (a *App) GetReviewOverview() (ReviewOverview, error) {
 	overview := ReviewOverview{
 		Stages:  ebbinghaus.Stages(),
@@ -443,8 +441,6 @@ func (a *App) GetReviewOverview() (ReviewOverview, error) {
 	overview.TotalWords = stats.TotalWords
 	overview.MasteredWords = stats.MasteredWords
 
-	// “待复习单词数”表示下一组需要复习的单词数（与桌宠实际弹出的分组一致），
-	// 不是所有已经逾期单词的总数。
 	plan, err := a.buildReviewPlan(now)
 	if err != nil {
 		return overview, err

@@ -2,31 +2,23 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 
 import { backend, cancelSpeech, errorText, onEvent, speak } from '../shared/wails'
+import { createAvatar } from './live2d'
+import { readQuiz, readResult } from './quiz'
+import { emptyDict, formOf, readEntry } from './quickAdd'
 
-const LIVE2D_MODEL_URL = '/live2d/Haru/Haru.model3.json'
-// 动作 / 表情名称来自模型的 .model3.json，Haru 的表情只有 F01~F08。
-const LIVE2D_EXPRESSIONS = {
-  idle: 'F01',
-  excited: 'F06',
-  happy: 'F05',
-  sad: 'F04',
-  sleep: 'F05',
-}
-
-const petFaceEl = ref(null)
-const live2dCanvasEl = ref(null)
-const answerInputEl = ref(null)
-const quickAddWordEl = ref(null)
-const quickAddTranslationEl = ref(null)
+const faceEl = ref(null)
+const canvasEl = ref(null)
+const answerEl = ref(null)
+const quickWordEl = ref(null)
+const quickTranslationEl = ref(null)
 
 const petState = ref('idle')
-const live2dReady = ref(false)
-let live2dModel = null
-let live2dApp = null
+const avatarReady = ref(false)
+let avatar = null
 
 const petClasses = computed(() => [
   `pet--${petState.value}`,
-  { 'pet--live2d': live2dReady.value },
+  { 'pet--live2d': avatarReady.value },
 ])
 
 const emote = reactive({ visible: false, icon: '', key: 0 })
@@ -44,18 +36,22 @@ const quiz = reactive({
   placeholder: '输入中文意思，回车提交',
 })
 
-const answerValue = ref('')
-const answerLocked = ref(false)
-const imeComposing = ref(false)
-const lastResult = ref(null)
-const answerShake = ref(false)
-const answerDisabled = ref(false)
-const submitDisabled = ref(false)
-const skipDisabled = ref(false)
-const skipText = ref('稍后')
-const detailPromptVisible = ref(false)
-const detailBoxVisible = ref(false)
-const detailText = ref('')
+const answer = reactive({
+  text: '',
+  locked: false,
+  composing: false,
+  result: null,
+  shake: false,
+  disabled: false,
+  submitDisabled: false,
+  skipDisabled: false,
+  skipText: '稍后',
+})
+const detail = reactive({
+  prompt: false,
+  box: false,
+  text: '',
+})
 
 const quickAdd = reactive({
   visible: false,
@@ -66,84 +62,47 @@ const quickAdd = reactive({
   translation: '',
   lookupLoading: false,
   saving: false,
-  dict: emptyQuickAddDict(),
+  dict: emptyDict(),
   session: 0,
 })
 
 let emoteTimer = null
 let speechTimer = null
 let stateTimer = null
-let answerShakeTimer = null
-let focusAnswerTimer = null
-let nextQuizTimer = null
-let quickAddDismissTimer = null
-let quickAddWordFocusTimer = null
-let reportRectTimer = null
-let reportWarmupTimers = []
-let eventOffs = []
+let shakeTimer = null
+let focusTimer = null
+let nextTimer = null
+let dismissTimer = null
+let wordFocusTimer = null
+let rectTimer = null
+let rectWarmups = []
+let offs = []
 
-function emptyQuickAddDict() {
-  return { phonetic: '', definition: '', forms: '', tags: '' }
-}
-
-// ===== 点击穿透控制 =====
+// syncInteraction 根据测验卡和快速添加卡是否显示，切换桌宠的点击穿透。
 function syncInteraction() {
   if (!backend || !backend.SetClickThrough) return Promise.resolve()
   return Promise.resolve(backend.SetClickThrough(!quiz.visible && !quickAdd.visible))
     .catch((error) => console.warn('同步桌宠交互状态失败', error))
 }
 
-// ===== Live2D 桌宠 =====
-function applyLive2DState(state) {
-  if (!live2dModel) return
-  const expression = LIVE2D_EXPRESSIONS[state]
-  if (expression) live2dModel.expression(expression)
-  if (state === 'idle') live2dModel.motion('Idle')
-  else if (state === 'excited' || state === 'happy' || state === 'sleep') live2dModel.motion('TapBody')
+// initAvatar 创建 Live2D 实例并同步当前宠物状态。
+async function initAvatar() {
+  const instance = await createAvatar({ canvas: canvasEl.value, host: faceEl.value })
+  if (!instance) return
+  avatar = instance
+  avatarReady.value = true
+  avatar.setState(petState.value)
 }
 
-async function initLive2D() {
-  const pixi = window.PIXI
-  const live2d = pixi && pixi.live2d
-  if (!live2d || !live2d.Live2DModel || !live2dCanvasEl.value || !petFaceEl.value) return
-  try {
-    const container = petFaceEl.value
-    const width = container.clientWidth || 142
-    const height = container.clientHeight || 266
-    live2dApp = new pixi.Application({
-      view: live2dCanvasEl.value,
-      width,
-      height,
-      backgroundAlpha: 0,
-      antialias: true,
-      autoDensity: true,
-      resolution: window.devicePixelRatio || 1,
-    })
-    const model = await live2d.Live2DModel.from(LIVE2D_MODEL_URL, { autoInteract: false })
-    live2dApp.stage.addChild(model)
-
-    // 按画布尺寸等比缩放，底部居中；模型原始尺寸是 2400 × 4500。
-    const scale = Math.min(live2dApp.screen.width / model.width, live2dApp.screen.height / model.height)
-    model.scale.set(scale)
-    model.anchor.set(0.5, 1)
-    model.x = live2dApp.screen.width / 2
-    model.y = live2dApp.screen.height
-
-    live2dModel = model
-    live2dReady.value = true
-    applyLive2DState(petState.value)
-  } catch (error) {
-    console.warn('Live2D 加载失败，继续使用 emoji 兜底', error)
-  }
-}
-
+// setPetState 切换宠物表情状态；回 idle 的计时由调用方决定。
 function setPetState(state) {
   clearTimeout(stateTimer)
   stateTimer = null
   petState.value = state
-  applyLive2DState(state)
+  avatar?.setState(state)
 }
 
+// returnToIdleAfter 在 delay 毫秒后恢复 idle；期间状态已改变则忽略。
 function returnToIdleAfter(delay, expectedState) {
   clearTimeout(stateTimer)
   stateTimer = setTimeout(() => {
@@ -151,6 +110,7 @@ function returnToIdleAfter(delay, expectedState) {
   }, delay)
 }
 
+// showEmote 显示一个表情气泡，duration 毫秒后自动隐藏。
 function showEmote(icon, duration = 1600) {
   clearTimeout(emoteTimer)
   emote.icon = icon
@@ -161,6 +121,7 @@ function showEmote(icon, duration = 1600) {
   }, duration)
 }
 
+// showSpeech 显示一句气泡文字，duration 毫秒后自动隐藏。
 function showSpeech(text, duration = 2200) {
   clearTimeout(speechTimer)
   speech.text = text
@@ -171,6 +132,7 @@ function showSpeech(text, duration = 2200) {
   }, duration)
 }
 
+// speakText 朗读单词；系统不支持或朗读失败时改用气泡提示。
 function speakText(word) {
   const result = speak(word)
   if (result.ok) return
@@ -182,170 +144,143 @@ function speakText(word) {
   }
 }
 
+// speakCurrentWord 朗读当前测验单词。
 function speakCurrentWord() {
   speakText(quiz.word)
 }
 
-function isCorrectResult(result) {
-  // 后端返回小写 JSON 字段；保留大写兜底，防止字段大小写变化再次导致误判。
-  return result.correct === true || result.Correct === true
-}
-
-function matchedAnswer(result) {
-  return result.matched ?? result.Matched ?? ''
-}
-
+// shakeInput 触发一次输入框抖动反馈。
 function shakeInput() {
-  answerShake.value = false
+  answer.shake = false
   nextTick(() => {
-    answerShake.value = true
-    clearTimeout(answerShakeTimer)
-    answerShakeTimer = setTimeout(() => {
-      answerShake.value = false
+    answer.shake = true
+    clearTimeout(shakeTimer)
+    shakeTimer = setTimeout(() => {
+      answer.shake = false
     }, 400)
   })
 }
 
+// notifyQuizDismissed 通知后端收起已完成的复习卡。
 function notifyQuizDismissed() {
   if (backend && backend.QuizDismissed) {
     Promise.resolve(backend.QuizDismissed()).catch((error) => console.warn('收起桌宠失败', error))
   }
 }
 
-// ===== 到点抽查：后端推送 quiz:show =====
+// onQuizShow 展示一张新的复习卡，并重置回答、详情和宠物状态。
 function onQuizShow(payload = {}) {
-  const phonetic = String(payload.phonetic || '').trim().replace(/^\/+|\/+$/g, '')
-  const scope = payload.scope ? String(payload.scope) : ''
-  const groupIndex = Number(payload.index) || 1
-  const groupTotal = Number(payload.total) || 1
-  const promptIndex = Number(payload.promptIndex) || 1
-  const promptTotal = Number(payload.promptTotal) || 1
-  const overdue = payload.overdue === true
-
+  const { view, intro } = readQuiz(payload)
   cancelSpeech()
-  quiz.word = payload.word
-  quiz.phoneticText = phonetic ? `/${phonetic}/` : '暂无音标'
-  quiz.overdue = overdue
-  quiz.overdueTimeText = overdue ? `已过期 ${payload.overdueText || '不到 1 分钟'}` : ''
-  quiz.progressText = groupTotal > 1 ? `第 ${groupIndex} / ${groupTotal} 个` : ''
-  quiz.progressHidden = groupTotal <= 1
-  quiz.scopeText = scope
-    ? `只考：${scope}${promptTotal > 1 ? `（词性 ${promptIndex}/${promptTotal}）` : ''}`
-    : ''
-  quiz.placeholder = scope ? `输入${scope}含义，回车提交` : '输入中文意思，回车提交'
+  Object.assign(quiz, view)
   quiz.visible = true
 
-  lastResult.value = null
-  answerLocked.value = false
-  imeComposing.value = false
-  answerValue.value = ''
-  answerDisabled.value = false
-  submitDisabled.value = false
-  skipDisabled.value = false
-  skipText.value = '稍后'
-  answerShake.value = false
-  detailPromptVisible.value = false
-  detailBoxVisible.value = false
-  detailText.value = ''
+  answer.result = null
+  answer.locked = false
+  answer.composing = false
+  answer.text = ''
+  answer.disabled = false
+  answer.submitDisabled = false
+  answer.skipDisabled = false
+  answer.skipText = '稍后'
+  answer.shake = false
+  detail.prompt = false
+  detail.box = false
+  detail.text = ''
 
   syncInteraction()
   setPetState('excited')
-  if (overdue) {
-    showSpeech('这些单词已经过期了，先补复习吧~')
-  } else if (scope) {
-    showSpeech(`请说出它的${scope}含义~`)
-  } else if (groupTotal > 1) {
-    showSpeech(`一组 ${groupTotal} 个单词，第 ${groupIndex} 个~`)
-  } else {
-    showSpeech('考你一个词~')
-  }
+  showSpeech(intro)
   returnToIdleAfter(1600, 'excited')
 
-  clearTimeout(focusAnswerTimer)
-  focusAnswerTimer = setTimeout(() => answerInputEl.value?.focus(), 300)
+  clearTimeout(focusTimer)
+  focusTimer = setTimeout(() => answerEl.value?.focus(), 300)
 }
 
+// onQuizCancel 关闭当前复习卡并恢复待机状态。
 function onQuizCancel() {
   cancelSpeech()
-  clearTimeout(focusAnswerTimer)
-  clearTimeout(nextQuizTimer)
+  clearTimeout(focusTimer)
+  clearTimeout(nextTimer)
   quiz.visible = false
   quiz.word = ''
-  lastResult.value = null
-  answerLocked.value = false
-  answerDisabled.value = false
-  submitDisabled.value = false
-  skipDisabled.value = false
-  skipText.value = '稍后'
+  answer.result = null
+  answer.locked = false
+  answer.disabled = false
+  answer.submitDisabled = false
+  answer.skipDisabled = false
+  answer.skipText = '稍后'
   setPetState('idle')
   syncInteraction()
   setTimeout(notifyQuizDismissed, 250)
 }
 
+// onWordKeydown 在非输入法状态下按 Enter 提交答案。
 function onWordKeydown(event) {
   if (event.key !== 'Enter') return
-  if (event.isComposing || imeComposing.value || event.keyCode === 229) return
+  if (event.isComposing || answer.composing || event.keyCode === 229) return
   event.preventDefault()
   submitAnswer()
 }
 
+// onCompositionStart 标记输入法开始组合。
 function onCompositionStart() {
-  imeComposing.value = true
+  answer.composing = true
 }
 
+// onCompositionEnd 标记输入法结束组合。
 function onCompositionEnd() {
-  imeComposing.value = false
+  answer.composing = false
 }
 
+// submitAnswer 提交当前答案；题目已变化时丢弃结果，答对进入下一题，答错显示答案和详情入口。
 async function submitAnswer() {
-  if (!backend || answerLocked.value) return
+  if (!backend || answer.locked) return
 
-  const value = answerValue.value.trim()
+  const value = answer.text.trim()
   if (!value) {
     shakeInput()
     return
   }
 
   const submittedWord = quiz.word
-  answerLocked.value = true
-  answerDisabled.value = true
-  submitDisabled.value = true
-  skipDisabled.value = true
+  answer.locked = true
+  answer.disabled = true
+  answer.submitDisabled = true
+  answer.skipDisabled = true
 
-  let result
+  let response
   try {
-    result = await backend.SubmitAnswer(value)
+    response = await backend.SubmitAnswer(value)
   } catch (error) {
     console.warn('提交答案失败', error)
-    answerLocked.value = false
-    answerDisabled.value = false
-    submitDisabled.value = false
-    skipDisabled.value = false
+    answer.locked = false
+    answer.disabled = false
+    answer.submitDisabled = false
+    answer.skipDisabled = false
     showSpeech('提交失败，请再试一次', 1800)
     return
   }
 
-  // 提交期间如果已经切到下一题，丢弃这次旧结果。
   if (quiz.word !== submittedWord) return
-  lastResult.value = result
+  const result = readResult(response)
+  answer.result = result
 
-  if (isCorrectResult(result)) {
+  if (result.correct) {
     setPetState('happy')
     showEmote('👍')
-    const matchType = result.matchType ?? result.MatchType ?? ''
-    const isFuzzyMatch = matchType === 'typo' || matchType === 'synonym'
     const praises = ['答对啦!', '漂亮!', '记得很牢~', '就是这么准!']
-    if (matchType === 'typo') {
-      showSpeech(`近似正确，标准写法是「${matchedAnswer(result)}」`, 2200)
-    } else if (matchType === 'synonym') {
-      showSpeech(`同义表达，算对啦！标准释义：${matchedAnswer(result)}`, 2200)
+    if (result.type === 'typo') {
+      showSpeech(`近似正确，标准写法是「${result.matched}」`, 2200)
+    } else if (result.type === 'synonym') {
+      showSpeech(`同义表达，算对啦！标准释义：${result.matched}`, 2200)
     } else {
       showSpeech(praises[Math.floor(Math.random() * praises.length)])
     }
     quiz.visible = false
     syncInteraction()
-    clearTimeout(nextQuizTimer)
-    nextQuizTimer = setTimeout(async () => {
+    clearTimeout(nextTimer)
+    nextTimer = setTimeout(async () => {
       try {
         const hasNext = await backend.NextQuizWord()
         if (!hasNext) setTimeout(notifyQuizDismissed, 250)
@@ -353,7 +288,7 @@ async function submitAnswer() {
         console.warn('切换到下一个单词失败', error)
         setTimeout(notifyQuizDismissed, 250)
       }
-    }, isFuzzyMatch ? 1900 : 1000)
+    }, result.fuzzy ? 1900 : 1000)
     returnToIdleAfter(1800, 'happy')
     return
   }
@@ -361,16 +296,17 @@ async function submitAnswer() {
   setPetState('sad')
   shakeInput()
   showEmote('🤔')
-  showSpeech(`正确答案：${matchedAnswer(result) || '（暂无释义）'}`)
-  detailPromptVisible.value = true
-  skipDisabled.value = false
-  skipText.value = '知道了'
+  showSpeech(`正确答案：${result.matched || '（暂无释义）'}`)
+  detail.prompt = true
+  answer.skipDisabled = false
+  answer.skipText = '知道了'
 }
 
+// onSkip 跳过当前题，或在查看答案后继续下一题；没有下一题时收起桌宠。
 async function onSkip() {
   if (!backend) return
-  const resolved = answerLocked.value
-  skipDisabled.value = true
+  const resolved = answer.locked
+  answer.skipDisabled = true
 
   if (!resolved) {
     let hasNext = false
@@ -382,11 +318,11 @@ async function onSkip() {
     if (hasNext) return
 
     quiz.visible = false
-    answerLocked.value = false
-    answerDisabled.value = false
-    submitDisabled.value = false
-    skipDisabled.value = false
-    skipText.value = '稍后'
+    answer.locked = false
+    answer.disabled = false
+    answer.submitDisabled = false
+    answer.skipDisabled = false
+    answer.skipText = '稍后'
     syncInteraction()
     setPetState('idle')
     showSpeech('那下次再考你~', 1500)
@@ -394,13 +330,12 @@ async function onSkip() {
     return
   }
 
-  // 已看到答错的正确答案：收起当前卡，继续组内下一个单词。
   quiz.visible = false
-  answerLocked.value = false
-  answerDisabled.value = false
-  submitDisabled.value = false
-  skipDisabled.value = false
-  skipText.value = '稍后'
+  answer.locked = false
+  answer.disabled = false
+  answer.submitDisabled = false
+  answer.skipDisabled = false
+  answer.skipText = '稍后'
   syncInteraction()
   setPetState('idle')
   try {
@@ -412,28 +347,30 @@ async function onSkip() {
   }
 }
 
+// showDetail 读取并显示当前单词的详细释义。
 async function showDetail() {
-  if (!lastResult.value || !backend || !backend.GetWordDetail) return
+  if (!answer.result || !backend || !backend.GetWordDetail) return
   try {
     const detail = await backend.GetWordDetail(quiz.word)
-    detailText.value = detail || '（暂无详细说明）'
-    detailBoxVisible.value = true
+    detail.text = detail || '（暂无详细说明）'
+    detail.box = true
   } catch (error) {
     console.warn('读取单词详情失败', error)
   }
 }
 
-// ===== 全局快捷键：剪贴板快速添加单词 =====
-function clearQuickAddDismissTimer() {
-  clearTimeout(quickAddDismissTimer)
-  quickAddDismissTimer = null
+// clearDismiss 取消快速添加卡的收起通知计时。
+function clearDismiss() {
+  clearTimeout(dismissTimer)
+  dismissTimer = null
 }
 
-function notifyQuickAddDismissed(delay = 250) {
+// notifyQuickDismissed 延迟通知后端快速添加卡已收起；session 改变时丢弃通知。
+function notifyQuickDismissed(delay = 250) {
   const session = quickAdd.session
-  clearQuickAddDismissTimer()
-  quickAddDismissTimer = setTimeout(() => {
-    quickAddDismissTimer = null
+  clearDismiss()
+  dismissTimer = setTimeout(() => {
+    dismissTimer = null
     if (session !== quickAdd.session) return
     if (backend && backend.QuickAddDismissed) {
       Promise.resolve(backend.QuickAddDismissed()).catch((error) => console.warn('收起快速添加卡片失败', error))
@@ -441,9 +378,10 @@ function notifyQuickAddDismissed(delay = 250) {
   }, delay)
 }
 
-function closeQuickAdd({ dismissDelay = 250 } = {}) {
-  clearQuickAddDismissTimer()
-  clearTimeout(quickAddWordFocusTimer)
+// closeQuick 关闭并清空快速添加卡；dismissDelay 控制通知后端的延迟。
+function closeQuick({ dismissDelay = 250 } = {}) {
+  clearDismiss()
+  clearTimeout(wordFocusTimer)
   quickAdd.session += 1
   quickAdd.lookupLoading = false
   quickAdd.saving = false
@@ -453,23 +391,24 @@ function closeQuickAdd({ dismissDelay = 250 } = {}) {
   quickAdd.phoneticText = ''
   quickAdd.statusText = ''
   quickAdd.statusKind = ''
-  notifyQuickAddDismissed(dismissDelay)
+  notifyQuickDismissed(dismissDelay)
   syncInteraction()
   setPetState('idle')
 }
 
-async function openQuickAdd(rawWord) {
+// openQuick 打开快速添加卡并查询本地词典；过期查询结果会被丢弃。
+async function openQuick(rawWord) {
   if (!backend) return
   const word = String(rawWord || '').trim()
   if (!word) return
 
-  clearQuickAddDismissTimer()
-  clearTimeout(quickAddWordFocusTimer)
+  clearDismiss()
+  clearTimeout(wordFocusTimer)
   quickAdd.session += 1
   const session = quickAdd.session
   quickAdd.saving = false
   quickAdd.lookupLoading = true
-  quickAdd.dict = emptyQuickAddDict()
+  quickAdd.dict = emptyDict()
   quickAdd.word = word
   quickAdd.phoneticText = '正在查词…'
   quickAdd.translation = ''
@@ -482,34 +421,18 @@ async function openQuickAdd(rawWord) {
   setPetState('excited')
   showSpeech('已读取剪贴板，确认一下就收进单词本~', 2000)
   returnToIdleAfter(1600, 'excited')
-  quickAddWordFocusTimer = setTimeout(() => {
-    // 查词较慢时先让单词输入框保持可见；查词完成后会改为聚焦中文释义输入框。
+  wordFocusTimer = setTimeout(() => {
     if (session === quickAdd.session && quickAdd.visible && quickAdd.lookupLoading) {
-      quickAddWordEl.value?.focus()
+      quickWordEl.value?.focus()
     }
   }, 300)
 
   try {
     const entry = await backend.LookupWord(word)
     if (session !== quickAdd.session) return
-    if (entry && entry.word) {
-      quickAdd.word = entry.word
-      const phonetic = String(entry.phonetic || '').trim().replace(/^\/+|\/+$/g, '')
-      quickAdd.phoneticText = phonetic ? `/${phonetic}/` : '暂无音标'
-      quickAdd.translation = entry.translation || ''
-      quickAdd.dict = {
-        phonetic: entry.phonetic || '',
-        definition: entry.definition || '',
-        forms: entry.forms || '',
-        tags: entry.tags || '',
-      }
-      if ((entry.translation || '').trim()) {
-        quickAdd.statusText = '已从本地词典填充，可按 Enter 保存。'
-        quickAdd.statusKind = 'ok'
-      } else {
-        quickAdd.statusText = '已匹配词条，请补充中文释义后保存。'
-        quickAdd.statusKind = 'warn'
-      }
+    const view = readEntry(entry)
+    if (view) {
+      Object.assign(quickAdd, view)
     } else {
       quickAdd.phoneticText = '暂无音标'
       quickAdd.statusText = '本地词典未收录，可直接填写中文释义后保存。'
@@ -524,12 +447,13 @@ async function openQuickAdd(rawWord) {
     if (session === quickAdd.session && quickAdd.visible) {
       quickAdd.lookupLoading = false
       await nextTick()
-      quickAddTranslationEl.value?.focus()
+      quickTranslationEl.value?.focus()
     }
   }
 }
 
-async function saveQuickAdd() {
+// saveQuick 保存快速添加卡；成功后关闭卡片并给出反馈。
+async function saveQuick() {
   if (!backend || !quickAdd.visible || quickAdd.saving || quickAdd.lookupLoading) return
   const word = quickAdd.word.trim()
   const translation = quickAdd.translation.trim()
@@ -541,7 +465,7 @@ async function saveQuickAdd() {
   if (!translation) {
     quickAdd.statusText = '请先填写中文释义再保存。'
     quickAdd.statusKind = 'error'
-    quickAddTranslationEl.value?.focus()
+    quickTranslationEl.value?.focus()
     return
   }
 
@@ -550,17 +474,9 @@ async function saveQuickAdd() {
   quickAdd.statusKind = ''
   const session = quickAdd.session
   try {
-    await backend.SaveWordForm({
-      originalWord: '',
-      word,
-      phonetic: quickAdd.dict.phonetic,
-      translation,
-      definition: quickAdd.dict.definition,
-      forms: quickAdd.dict.forms,
-      tags: quickAdd.dict.tags,
-    })
+    await backend.SaveWordForm(formOf(word, translation, quickAdd.dict))
     if (session !== quickAdd.session) return
-    closeQuickAdd({ dismissDelay: 900 })
+    closeQuick({ dismissDelay: 900 })
     setPetState('happy')
     showEmote('👍')
     showSpeech(`已添加 ${word}`, 1800)
@@ -570,11 +486,12 @@ async function saveQuickAdd() {
     quickAdd.saving = false
     quickAdd.statusText = '添加失败：' + errorText(error)
     quickAdd.statusKind = 'error'
-    quickAddTranslationEl.value?.focus()
+    quickTranslationEl.value?.focus()
   }
 }
 
-function onQuickAddShow(payload = {}) {
+// onQuickShow 处理 quickadd:show；测验进行中时要求先完成复习。
+function onQuickShow(payload = {}) {
   if (quiz.visible) {
     showSpeech('先完成当前复习再添加单词~', 1800)
     if (backend && backend.QuickAddDismissed) {
@@ -582,29 +499,30 @@ function onQuickAddShow(payload = {}) {
     }
     return
   }
-  openQuickAdd(payload.word)
+  openQuick(payload.word)
 }
 
-function onQuickAddKeydown(event) {
+// onQuickKeydown 处理快速添加卡的 Esc 取消和 Enter 保存。
+function onQuickKeydown(event) {
   if (event.key === 'Escape' && !event.isComposing && !quickAdd.saving) {
     event.preventDefault()
     event.stopPropagation()
-    closeQuickAdd()
+    closeQuick()
     return
   }
-  const editing = event.target === quickAddWordEl.value || event.target === quickAddTranslationEl.value
+  const editing = event.target === quickWordEl.value || event.target === quickTranslationEl.value
   if (!editing || event.key !== 'Enter' || event.isComposing || event.keyCode === 229) return
-  if (event.target === quickAddTranslationEl.value && event.shiftKey) return
+  if (event.target === quickTranslationEl.value && event.shiftKey) return
   event.preventDefault()
-  saveQuickAdd()
+  saveQuick()
 }
 
-function speakQuickAddWord() {
+function speakQuickWord() {
   speakText(quickAdd.word.trim())
 }
 
-// ===== 宠物互动 =====
-function doPetTapped() {
+// onPetTap 点击宠物时给出短反馈；卡片显示中不响应。
+function onPetTap() {
   if (quiz.visible || quickAdd.visible) return
   showEmote('❤️', 1000)
   showSpeech('喵~', 1200)
@@ -612,11 +530,13 @@ function doPetTapped() {
   returnToIdleAfter(1200, 'happy')
 }
 
-function onPetNotice(text) {
+// onNotice 显示后端发来的通知文本。
+function onNotice(text) {
   if (text) showSpeech(String(text), 2400)
 }
 
-async function openPetContextMenu() {
+// onContextMenu 请后端在桌宠窗口弹出原生右键菜单。
+async function onContextMenu() {
   if (!backend || !backend.OpenPetContextMenu) return
   try {
     await backend.OpenPetContextMenu()
@@ -625,10 +545,10 @@ async function openPetContextMenu() {
   }
 }
 
-// 实时上报宠物矩形给 Go（命中测试热区）。
-function reportPetRect() {
+// reportRect 把宠物实际矩形上报给后端，用于命中测试。
+function reportRect() {
   if (!backend || !backend.UpdatePetRect) return
-  const element = petFaceEl.value
+  const element = faceEl.value
   if (!element) return
   const rect = element.getBoundingClientRect()
   backend.UpdatePetRect(
@@ -640,39 +560,39 @@ function reportPetRect() {
 }
 
 onMounted(() => {
-  eventOffs = [
+  offs = [
     onEvent('quiz:show', onQuizShow),
     onEvent('quiz:cancel', onQuizCancel),
-    onEvent('quickadd:show', onQuickAddShow),
-    onEvent('pet:tapped', doPetTapped),
-    onEvent('pet:notice', onPetNotice),
+    onEvent('quickadd:show', onQuickShow),
+    onEvent('pet:tapped', onPetTap),
+    onEvent('pet:notice', onNotice),
   ]
 
-  window.addEventListener('resize', reportPetRect)
-  reportRectTimer = setInterval(reportPetRect, 150)
-  reportWarmupTimers = [setTimeout(reportPetRect, 300), setTimeout(reportPetRect, 1000)]
-  reportPetRect()
+  window.addEventListener('resize', reportRect)
+  rectTimer = setInterval(reportRect, 150)
+  rectWarmups = [setTimeout(reportRect, 300), setTimeout(reportRect, 1000)]
+  reportRect()
   syncInteraction()
-  initLive2D()
+  initAvatar()
 })
 
 onBeforeUnmount(() => {
-  eventOffs.forEach((off) => off?.())
-  window.removeEventListener('resize', reportPetRect)
-  clearInterval(reportRectTimer)
-  reportWarmupTimers.forEach(clearTimeout)
+  offs.forEach((off) => off?.())
+  window.removeEventListener('resize', reportRect)
+  clearInterval(rectTimer)
+  rectWarmups.forEach(clearTimeout)
   clearTimeout(emoteTimer)
   clearTimeout(speechTimer)
   clearTimeout(stateTimer)
-  clearTimeout(answerShakeTimer)
-  clearTimeout(focusAnswerTimer)
-  clearTimeout(nextQuizTimer)
-  clearTimeout(quickAddDismissTimer)
-  clearTimeout(quickAddWordFocusTimer)
+  clearTimeout(shakeTimer)
+  clearTimeout(focusTimer)
+  clearTimeout(nextTimer)
+  clearTimeout(dismissTimer)
+  clearTimeout(wordFocusTimer)
   cancelSpeech()
-  if (live2dApp) {
+  if (avatar) {
     try {
-      live2dApp.destroy(true)
+      avatar.destroy()
     } catch (error) {
       console.warn('销毁 Live2D 失败', error)
     }
@@ -686,12 +606,12 @@ onBeforeUnmount(() => {
     class="pet"
     :class="petClasses"
     title="点我互动"
-    @click="doPetTapped"
-    @contextmenu.prevent="openPetContextMenu"
+    @click="onPetTap"
+    @contextmenu.prevent="onContextMenu"
   >
     <div class="pet__body">
-      <div id="petFace" ref="petFaceEl" class="pet__face">
-        <canvas id="live2dCanvas" ref="live2dCanvasEl" aria-label="Live2D 桌宠"></canvas>
+      <div id="petFace" ref="faceEl" class="pet__face">
+        <canvas id="live2dCanvas" ref="canvasEl" aria-label="Live2D 桌宠"></canvas>
         <span id="petFallback" class="pet__fallback">🐱</span>
       </div>
     </div>
@@ -699,7 +619,6 @@ onBeforeUnmount(() => {
     <div v-if="speech.visible" :key="speech.key" class="speech">{{ speech.text }}</div>
   </div>
 
-  <!-- 测验卡：到点从宠物旁弹出 -->
   <div v-show="quiz.visible" id="quizCard" class="quiz-card">
     <div class="quiz-card__head">
       <span id="quizWord" class="quiz-card__word">{{ quiz.word }}</span>
@@ -722,42 +641,41 @@ onBeforeUnmount(() => {
     <div id="quizScope" class="quiz-card__scope" :class="{ hidden: !quiz.scopeText }">{{ quiz.scopeText }}</div>
     <input
       id="answerInput"
-      ref="answerInputEl"
-      v-model="answerValue"
+      ref="answerEl"
+      v-model="answer.text"
       class="quiz-card__input"
-      :class="{ shake: answerShake }"
+      :class="{ shake: answer.shake }"
       type="text"
       :placeholder="quiz.placeholder"
-      :disabled="answerDisabled"
+      :disabled="answer.disabled"
       autocomplete="off"
       @keydown="onWordKeydown"
       @compositionstart="onCompositionStart"
       @compositionend="onCompositionEnd"
     />
     <div class="quiz-card__actions">
-      <button id="btnSubmit" class="btn btn--primary" type="button" :disabled="submitDisabled" @click="submitAnswer">答对了?</button>
-      <button id="btnSkip" class="btn btn--ghost" type="button" :disabled="skipDisabled" @click="onSkip">{{ skipText }}</button>
+      <button id="btnSubmit" class="btn btn--primary" type="button" :disabled="answer.submitDisabled" @click="submitAnswer">答对了?</button>
+      <button id="btnSkip" class="btn btn--ghost" type="button" :disabled="answer.skipDisabled" @click="onSkip">{{ answer.skipText }}</button>
     </div>
-    <div id="detailPrompt" v-show="detailPromptVisible" class="detail-prompt">
+    <div id="detailPrompt" v-show="detail.prompt" class="detail-prompt">
       <span>要看看详细说明吗？</span>
       <button id="btnDetail" class="btn btn--tiny" type="button" @click="showDetail">看详情</button>
     </div>
-    <div id="detailBox" v-show="detailBoxVisible" class="detail-box">{{ detailText }}</div>
+    <div id="detailBox" v-show="detail.box" class="detail-box">{{ detail.text }}</div>
   </div>
 
-  <!-- 快速添加：全局快捷键读取剪贴板后弹出 -->
   <div
     v-show="quickAdd.visible"
     id="quickAddCard"
     class="quiz-card quick-add-card"
-    @keydown="onQuickAddKeydown"
+    @keydown="onQuickKeydown"
   >
     <div class="quick-add-card__head">
       <span class="quick-add-card__title">快速添加单词</span>
     </div>
     <input
       id="quickAddWord"
-      ref="quickAddWordEl"
+      ref="quickWordEl"
       class="quiz-card__input quick-add-card__word"
       type="text"
       :value="quickAdd.word"
@@ -775,7 +693,7 @@ onBeforeUnmount(() => {
         aria-label="朗读单词"
         title="朗读单词"
         :disabled="quickAdd.lookupLoading || quickAdd.saving"
-        @click="speakQuickAddWord"
+        @click="speakQuickWord"
       >
         <svg viewBox="0 0 24 24" aria-hidden="true">
           <path d="M4 9v6h4l5 4V5L8 9H4Z" />
@@ -789,7 +707,7 @@ onBeforeUnmount(() => {
     </div>
     <textarea
       id="quickAddTranslation"
-      ref="quickAddTranslationEl"
+      ref="quickTranslationEl"
       v-model="quickAdd.translation"
       class="quiz-card__input quick-add-card__translation"
       rows="3"
@@ -798,8 +716,8 @@ onBeforeUnmount(() => {
     ></textarea>
     <div class="quick-add-card__hint">Enter 保存 · Shift+Enter 换行 · Esc 取消</div>
     <div class="quiz-card__actions">
-      <button id="btnQuickAddSave" class="btn btn--primary" type="button" :disabled="quickAdd.lookupLoading || quickAdd.saving" @click="saveQuickAdd">保存</button>
-      <button id="btnQuickAddCancel" class="btn btn--ghost" type="button" :disabled="quickAdd.saving" @click="closeQuickAdd()">取消</button>
+      <button id="btnQuickAddSave" class="btn btn--primary" type="button" :disabled="quickAdd.lookupLoading || quickAdd.saving" @click="saveQuick">保存</button>
+      <button id="btnQuickAddCancel" class="btn btn--ghost" type="button" :disabled="quickAdd.saving" @click="closeQuick()">取消</button>
     </div>
   </div>
 </template>
