@@ -2,7 +2,7 @@
 
 package platform
 
-import "pet-vocab/internal/logging"
+import "wordling/internal/logging"
 
 // 平台层日志统一走 internal/logging，按级别过滤。
 

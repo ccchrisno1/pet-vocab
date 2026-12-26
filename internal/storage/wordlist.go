@@ -5,7 +5,7 @@ import (
 	"strings"
 	"time"
 
-	"pet-vocab/internal/ebbinghaus"
+	"wordling/internal/ebbinghaus"
 )
 
 // WordPage 是设置页单词列表的分页结果。

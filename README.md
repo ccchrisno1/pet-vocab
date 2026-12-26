@@ -1,4 +1,4 @@
-# PetVocab · 桌宠单词抽查
+# wordling · 桌宠单词抽查
 
 > "别人让你去背单词，我是一只住在你桌面的宠物，时不时跑来考你一个，答对我冲你竖大拇指，答错我歪头把答案递给你。"
 
@@ -21,11 +21,13 @@
 ## 目录结构
 
 ```
-pet-vocab/
-├── main.go                 # Wails 入口：按 PETVOCAB_MODE 启动桌宠窗口或设置窗口
+wordling/
+├── main.go                 # Wails 入口：按 WORDLING_MODE 启动桌宠窗口或设置窗口
 ├── app.go                  # App 结构、启动/关闭与跨进程变更监听
 ├── quiz.go                 # 按到期时间分组、逐词判分/跳过与复习事件
 ├── words.go                # 全局单词增删改查、导入、分页筛选与重新学习
+├── hotkeys.go              # 全局快捷键定义、解析、配置与注册同步
+├── quick_add.go            # 剪贴板快速添加与卡片状态
 ├── settings_window.go      # 设置子进程、右键菜单与退出
 ├── pet_window.go           # 桌宠命中测试与宠物矩形桥接
 ├── paths.go                # 用户数据目录、数据库路径与旧库迁移
@@ -47,16 +49,17 @@ pet-vocab/
 │       ├── dock_geometry_windows.go # 边缘吸附的几何计算
 │       ├── dock_windows.go         # 吸附状态与滑出/缩回动画
 │       ├── menu_windows.go         # 原生右键菜单
+│       ├── hotkey_windows.go       # RegisterHotKey 全局快捷键注册与 WM_HOTKEY 派发
 │       ├── process_windows.go      # 等待父进程退出
 │       └── menu.go                 # 菜单命令 id
 ├── frontend/
 │   ├── index.html          # 桌宠窗口入口
 │   ├── pet.css             # 桌宠窗口：透明背景 + 动画 + 测验卡
-│   ├── pet.js              # 桌宠窗口逻辑：测验卡、判分反馈、打开设置
+│   ├── pet.js              # 桌宠窗口逻辑：测验卡、快速添加、判分反馈
 │   ├── settings/
 │   │   ├── index.html      # 设置窗口入口
 │   │   ├── settings.css    # 设置窗口样式
-│   │   └── settings.js     # 设置窗口逻辑：自动计划总览、全局单词列表、关于
+│   │   └── settings.js     # 设置窗口逻辑：自动计划总览、全局单词列表、快捷键配置、关于
 │   ├── live2d/Haru/        # Live2D 演示模型（官方 Haru 示例）
 │   ├── live2d/README.md    # 模型来源、许可与替换新模型的说明
 │   ├── vendor/live2d/      # PIXI.js + pixi-live2d-display + Cubism Core
@@ -131,17 +134,27 @@ wails build
      游戏结束后恢复为用户手动设置；游戏检测会匹配常见游戏进程名、Steam/Epic/Riot 等
      游戏安装目录、`*-Win64-Shipping.exe` 以及 Windows 的 D3D 全屏游戏状态。
      托盘/右键菜单中也有“勿扰模式”勾选项和自动检测提示。
+     页面的「全局快捷键」模块列出所有快捷键：点击右侧快捷键后按下新的组合键即可重新录制
+     （至少包含 Ctrl / Alt / Shift / Win 之一；Esc 取消，Backspace 清除）；也可以一键恢复默认值。
+     桌宠在后台时，快捷键依然生效；注册失败（例如被其他程序占用）会在设置页显示原因。
      主题和版本更新目前只提供入口和占位说明，暂未实现。
    - **关于**：软件说明、艾宾浩斯遗忘曲线介绍和示意图，以及自动复习阶段列表。
 5. 升级时会自动删除旧版本的「日常高频词」「学术进阶词」两个默认词库（以及只属于它们的单词）；
    旧的复习计划配置会被内置自动计划替代。之前自定义词库里的单词现在统一显示在全局单词列表中。
 6. 添加生词：在设置中只输入英文单词，软件就会自动从内置的 ECDICT 本地词库填充词性、释义、音标和详情；
    也支持 CSV 导入（`App.ImportWords`，CSV 中手动提供释义）；CSV 格式见 `sample_words.csv`
-7. 到点宠物跳出来，按一组到期单词逐张提问：卡片右上角显示“第 x / y 个”，
+7. **浏览网页时快速添加**：复制网页上的单词后按全局快捷键 `Ctrl+Alt+Shift+W`，桌宠会读取剪贴板并弹出
+   快速添加卡片，自动从本地 ECDICT 查词；确认或修改中文释义后按 `Enter` 保存，`Shift+Enter` 换行，
+   `Esc` 取消。如果复制时带上了首尾引号、句号等标点，软件会自动清理。默认快捷键如下（均可在设置页修改）：
+   - `Ctrl+Alt+Shift+W`：快速添加单词（读取剪贴板）
+   - `Ctrl+Alt+Shift+R`：开始复习
+   - `Ctrl+Alt+Shift+S`：打开软件设置
+   - `Ctrl+Alt+Shift+D`：切换勿扰模式
+8. 到点宠物跳出来，按一组到期单词逐张提问：卡片右上角显示“第 x / y 个”，
    单词下一行显示音标，不再展示词性；单词旁有喇叭按钮，点击可用系统语音朗读当前单词；
    输中文释义回车 → 看它给你的情感反馈 → 自动继续组内下一个单词
    （使用中文输入法选词时按 Enter 不会提前提交，选词确认后再按 Enter 即可）
-8. 答错可点"看详情"查看音标、中英文释义和词形变化；本题答完后输入框会锁定，点"知道了"继续组内下一个单词
+9. 答错可点"看详情"查看音标、中英文释义和词形变化；本题答完后输入框会锁定，点"知道了"继续组内下一个单词
 
 > **内置艾宾浩斯计划**：每个单词有新录入后，分别在 20 分钟、1 小时、1 天、2 天、4 天、
 > 7 天、15 天、30 天、60 天后复习。答对会提升掌握程度并进入下一阶段，
@@ -171,16 +184,19 @@ wails build
 
 ## 数据存放位置
 
-- 数据库：`%APPDATA%\PetVocab\pet-vocab.db`
-- 设置窗口的 WebView2 数据：`%APPDATA%\PetVocab\settings-webview`
-- ECDICT 本地词典（首次添加单词时从内置数据解压）：`%APPDATA%\PetVocab\ecdict-v1.db`
-- 日志：`%TEMP%\petvocab.log`、`%TEMP%\petvocab-settings.log`
+- 数据库：`%APPDATA%\wordling\wordling.db`
+- 设置窗口的 WebView2 数据：`%APPDATA%\wordling\settings-webview`
+- ECDICT 本地词典（首次添加单词时从内置数据解压）：`%APPDATA%\wordling\ecdict-v1.db`
+- 日志：`%TEMP%\wordling.log`、`%TEMP%\wordling-settings.log`
 
 数据库放在当前用户可写的应用数据目录，不依赖安装目录（如 `Program Files`）的写权限，
 因此安装后不需要管理员权限即可正常启动和保存复习进度。
 
-旧版本放在程序目录或当前工作目录的 `pet-vocab.db` 会在首次启动时自动复制到
-`%APPDATA%\PetVocab\pet-vocab.db`（新位置已有数据库时不会覆盖）。
+从旧名称 PetVocab 升级时，首次启动会把 `%APPDATA%\PetVocab\pet-vocab.db` 和已解压的
+`ecdict-v1.db` 复制到新的 `%APPDATA%\wordling` 目录（旧文件保留；新位置已有数据时不会覆盖）。
+更早版本放在程序目录或当前工作目录的 `wordling.db` / `pet-vocab.db` 也会在首次启动时
+自动复制到 `%APPDATA%\wordling\wordling.db`。旧的 `PetVocab` 开机自启注册表项会自动迁移为
+`wordling`，不会留下重复的自启入口。
 
 添加单词时使用的本地词典数据来自 [skywind3000/ECDICT](https://github.com/skywind3000/ECDICT)
 （MIT License，770611 条词条），已压缩内置于程序中；来源版本、字段说明和许可文本见
@@ -190,14 +206,14 @@ wails build
 ## 日志级别
 
 日志级别从低到高为 `trace < debug < info < warn < error`，低于当前级别的日志不会输出。
-日志会同时写到 stderr 和 `%TEMP%\petvocab.log`（设置窗口进程写到 `%TEMP%\petvocab-settings.log`）。
+日志会同时写到 stderr 和 `%TEMP%\wordling.log`（设置窗口进程写到 `%TEMP%\wordling-settings.log`）。
 
 - `wails dev` 本身已是开发模式（带 `dev` 构建标签，默认启用 DevTools），没有额外的 `-debug` 开关；
   可用 `wails dev -loglevel Debug` 调整运行中应用的 Wails 框架与项目日志级别（默认 Info）。
-- 只调整项目自身日志：设置环境变量 `PETVOCAB_LOG_LEVEL`，例如 `PETVOCAB_LOG_LEVEL=debug`。
+- 只调整项目自身日志：设置环境变量 `WORDLING_LOG_LEVEL`，例如 `WORDLING_LOG_LEVEL=debug`。
 - 每 150ms 的宠物矩形上报等高频日志归为 `trace`，点击/拖动/穿透状态切换归为 `debug`，
   默认 `info` 下不会刷屏。
-- 生产构建（`wails build`）默认 `info`；需要更细的调试信息时仍可用 `PETVOCAB_LOG_LEVEL` 覆盖。
+- 生产构建（`wails build`）默认 `info`；需要更细的调试信息时仍可用 `WORDLING_LOG_LEVEL` 覆盖。
 
 ## 商业化路线（建议）
 

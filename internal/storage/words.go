@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"strings"
 
-	"pet-vocab/internal/ebbinghaus"
+	"wordling/internal/ebbinghaus"
 )
 
 // WordEntry 词典条目：单词 + 可接受的标准释义（多个同义词用分隔存）。

@@ -87,7 +87,7 @@ func fillTrayIconData(nid *notifyIconDataW, hwnd uintptr, icon uintptr) {
 	nid.uFlags = nifMessage | nifIcon | nifTip
 	nid.uCallbackMessage = wmTrayCallback
 	nid.hIcon = icon
-	if tip, err := syscall.UTF16FromString("PetVocab - 桌宠单词抽查"); err == nil {
+	if tip, err := syscall.UTF16FromString("wordling - 桌宠单词抽查"); err == nil {
 		copy(nid.szTip[:], tip)
 	}
 }

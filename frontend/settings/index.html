@@ -3,16 +3,16 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>PetVocab 设置</title>
+  <title>wordling 设置</title>
   <link rel="stylesheet" href="/settings/settings.css" />
 </head>
 <body>
   <div id="app">
-    <div id="settings" class="settings" role="dialog" aria-label="PetVocab 设置">
+    <div id="settings" class="settings" role="dialog" aria-label="wordling 设置">
       <header class="settings__header">
         <div class="settings__brand">
           <span class="settings__logo">🐱</span>
-          <h2>PetVocab 设置</h2>
+          <h2>wordling 设置</h2>
         </div>
       </header>
 
@@ -143,6 +143,19 @@
                 <span class="switch__track"><span class="switch__thumb"></span></span>
               </label>
             </div>
+            <div class="settings-card settings-card--hotkeys">
+              <div class="hotkey-settings">
+                <div class="hotkey-settings__head">
+                  <div class="settings-card__text">
+                    <h3>全局快捷键</h3>
+                    <p>桌宠在后台时也能用快捷键添加单词或开始复习。点击右侧快捷键即可重新录制。</p>
+                  </div>
+                  <button id="btnResetHotkeys" class="btn btn--soft btn--sm" type="button">恢复默认</button>
+                </div>
+                <div id="hotkeyList" class="hotkey-list" aria-live="polite"></div>
+                <p class="hotkey-settings__hint">点击快捷键后按下新的组合键（至少包含 Ctrl、Alt、Shift、Win 之一）；按 Esc 取消，按 Backspace 清除当前快捷键。</p>
+              </div>
+            </div>
             <div class="settings-card settings-card--disabled">
               <div class="settings-card__text">
                 <h3>主题</h3>
@@ -166,11 +179,11 @@
           <div class="about">
             <div class="about__hero">
               <div class="about__logo">🐱</div>
-              <h3>PetVocab · 桌宠单词抽查</h3>
+              <h3>wordling · 桌宠单词抽查</h3>
             </div>
 
             <h4>软件说明</h4>
-            <p>PetVocab 是一只住在桌面边缘的单词桌宠：到点抽查到期单词，你输入中文释义，答对会得到夸奖，答错会看到答案。它用间隔重复和主动回忆帮助你长期记住单词。</p>
+            <p>wordling 是一只住在桌面边缘的单词桌宠：到点抽查到期单词，你输入中文释义，答对会得到夸奖，答错会看到答案。它用间隔重复和主动回忆帮助你长期记住单词。</p>
 
             <h4>艾宾浩斯遗忘曲线</h4>
             <p>1885 年，德国心理学家赫尔曼·艾宾浩斯（Hermann Ebbinghaus）通过记忆实验发现：遗忘在刚学完后最快，随后逐渐变慢，即“先快后慢”。具体保持率会因材料、理解程度和个体差异而不同。</p>

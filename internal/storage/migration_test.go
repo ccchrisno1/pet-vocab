@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"pet-vocab/internal/ebbinghaus"
+	"wordling/internal/ebbinghaus"
 )
 
 func TestOpenRemovesDefaultLibrariesAndOrphanWords(t *testing.T) {

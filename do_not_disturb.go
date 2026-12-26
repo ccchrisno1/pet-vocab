@@ -6,8 +6,8 @@ import (
 	"strings"
 	"time"
 
-	"pet-vocab/internal/logging"
-	"pet-vocab/internal/platform"
+	"wordling/internal/logging"
+	"wordling/internal/platform"
 
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 )

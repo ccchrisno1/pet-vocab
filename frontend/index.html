@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>PetVocab</title>
+  <title>wordling</title>
   <link rel="stylesheet" href="pet.css" />
 </head>
 <body>
@@ -61,6 +61,31 @@
         <button id="btnDetail" class="btn btn--tiny">看详情</button>
       </div>
       <div id="detailBox" class="detail-box hidden"></div>
+    </div>
+
+    <!-- 快速添加：全局快捷键读取剪贴板后弹出，自动查词并可修改中文释义 -->
+    <div id="quickAddCard" class="quiz-card quick-add-card hidden">
+      <div class="quick-add-card__head">
+        <span class="quick-add-card__title">快速添加单词</span>
+      </div>
+      <input id="quickAddWord" class="quiz-card__input quick-add-card__word" type="text" placeholder="英文单词" autocomplete="off" readonly />
+      <div class="quiz-card__phonetic-line">
+        <span id="quickAddPhonetic" class="quiz-card__phonetic">正在查词…</span>
+        <button id="btnQuickAddSpeak" class="quiz-card__speak" type="button" aria-label="朗读单词" title="朗读单词">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M4 9v6h4l5 4V5L8 9H4Z" />
+            <path d="M16 8.5a5 5 0 0 1 0 7" />
+            <path d="M18.5 6a8.5 8.5 0 0 1 0 12" />
+          </svg>
+        </button>
+      </div>
+      <div id="quickAddStatus" class="quick-add-card__status">正在从本地词典查词…</div>
+      <textarea id="quickAddTranslation" class="quiz-card__input quick-add-card__translation" rows="3" placeholder="中文释义（可修改后保存）"></textarea>
+      <div class="quick-add-card__hint">Enter 保存 · Shift+Enter 换行 · Esc 取消</div>
+      <div class="quiz-card__actions">
+        <button id="btnQuickAddSave" class="btn btn--primary" type="button">保存</button>
+        <button id="btnQuickAddCancel" class="btn btn--ghost" type="button">取消</button>
+      </div>
     </div>
   </div>
 

@@ -9,7 +9,7 @@ import (
 
 	_ "modernc.org/sqlite"
 
-	"pet-vocab/internal/ebbinghaus"
+	"wordling/internal/ebbinghaus"
 )
 
 // Store 封装数据库操作。

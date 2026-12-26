@@ -3,7 +3,7 @@ package main
 import (
 	"time"
 
-	"pet-vocab/internal/ebbinghaus"
+	"wordling/internal/ebbinghaus"
 )
 
 // overdueGracePeriod 给定时调度留出宽限，避免每 30 秒检查一次时把刚刚到期的单词

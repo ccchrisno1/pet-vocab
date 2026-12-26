@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"pet-vocab/internal/storage"
+	"wordling/internal/storage"
 )
 
 func newTestApp(t *testing.T) (*App, *storage.Store) {
@@ -1004,8 +1004,8 @@ func TestSettingsCannotStartReview(t *testing.T) {
 
 func TestSettingsChildEnv(t *testing.T) {
 	t.Setenv("devserver", "localhost:34115")
-	t.Setenv("PETVOCAB_MODE", "pet")
-	t.Setenv("PETVOCAB_PARENT_PID", "1")
+	t.Setenv("WORDLING_MODE", "pet")
+	t.Setenv("WORDLING_PARENT_PID", "1")
 
 	env := settingsChildEnv()
 	foundMode, foundPID := false, false
@@ -1015,10 +1015,10 @@ func TestSettingsChildEnv(t *testing.T) {
 		if key == "DEVSERVER" {
 			t.Fatalf("子进程环境不应包含 devserver: %q", kv)
 		}
-		if key == "PETVOCAB_MODE" && len(parts) == 2 && parts[1] == "settings" {
+		if key == "WORDLING_MODE" && len(parts) == 2 && parts[1] == "settings" {
 			foundMode = true
 		}
-		if key == "PETVOCAB_PARENT_PID" && len(parts) == 2 && parts[1] == strconv.Itoa(os.Getpid()) {
+		if key == "WORDLING_PARENT_PID" && len(parts) == 2 && parts[1] == strconv.Itoa(os.Getpid()) {
 			foundPID = true
 		}
 	}

@@ -8,9 +8,9 @@ import (
 	"strings"
 	"time"
 
-	"pet-vocab/internal/ecdict"
-	"pet-vocab/internal/logging"
-	"pet-vocab/internal/storage"
+	"wordling/internal/ecdict"
+	"wordling/internal/logging"
+	"wordling/internal/storage"
 )
 
 // dictionary 懒加载内置 ECDICT 本地词典（第一次使用时才会解压到用户数据目录）。

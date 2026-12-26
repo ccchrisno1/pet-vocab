@@ -2,7 +2,7 @@
 //
 // 级别从低到高：trace < debug < info < warn < error。
 // 默认级别按以下顺序确定：
-//  1. 环境变量 PETVOCAB_LOG_LEVEL（例如 debug / info / warn / error）
+//  1. 环境变量 WORDLING_LOG_LEVEL（例如 debug / info / warn / error）
 //  2. 环境变量 loglevel —— wails dev 会自动设置它，可通过 `wails dev -loglevel Debug` 控制
 //  3. 构建标签：dev 构建默认 debug，生产构建默认 info
 //
@@ -80,7 +80,7 @@ var (
 
 // resolveDefaultLevel 按优先级读取环境变量，最终回退到构建标签对应的默认级别。
 func resolveDefaultLevel() Level {
-	for _, key := range []string{"PETVOCAB_LOG_LEVEL", "loglevel"} {
+	for _, key := range []string{"WORDLING_LOG_LEVEL", "loglevel"} {
 		if raw := strings.TrimSpace(os.Getenv(key)); raw != "" {
 			if l, ok := ParseLevel(raw); ok {
 				return l

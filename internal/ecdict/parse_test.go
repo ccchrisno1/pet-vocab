@@ -125,6 +125,29 @@ func TestParseSensesByPartOfSpeech(t *testing.T) {
 	}
 }
 
+func TestInflectionNoteKeepsChineseMeaning(t *testing.T) {
+	for _, translation := range []string{
+		`v. 沮丧的( dispirited的过去分词 )`,
+		`v. 沮丧的（dispirited的过去分词）`,
+		`n. 苹果( apple的复数 )`,
+	} {
+		data := Entry{Word: "form", Translation: translation}.ToWordData()
+		if len(data.Accepted) == 0 {
+			t.Fatalf("词形变化说明不应导致中文释义被清空: translation=%q data=%+v", translation, data)
+		}
+		for _, accepted := range data.Accepted {
+			if strings.Contains(accepted, "过去分词") || strings.Contains(accepted, "的复数") {
+				t.Fatalf("括号中的词形变化说明不应作为释义: translation=%q accepted=%v", translation, data.Accepted)
+			}
+		}
+	}
+
+	dispiriting := Entry{Word: "dispiriting", Translation: `v. 沮丧的( dispirited的过去分词 )`}.ToWordData()
+	if len(dispiriting.Accepted) != 1 || dispiriting.Accepted[0] != "沮丧的" {
+		t.Fatalf("dispiriting 应保留中文释义“沮丧的”: %+v", dispiriting)
+	}
+}
+
 func TestLookupEmbeddedECDICT(t *testing.T) {
 	dir := t.TempDir()
 	dict, err := Open(dir)

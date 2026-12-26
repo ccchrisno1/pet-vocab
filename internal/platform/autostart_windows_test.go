@@ -9,7 +9,7 @@ import (
 )
 
 func TestAutoStartRoundTrip(t *testing.T) {
-	name := fmt.Sprintf("PetVocab-test-%d", os.Getpid())
+	name := fmt.Sprintf("wordling-test-%d", os.Getpid())
 	t.Cleanup(func() { _ = setAutoStart(false, name) })
 	_ = setAutoStart(false, name)
 

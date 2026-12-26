@@ -8,7 +8,7 @@ import (
 	"sync"
 	"time"
 
-	"pet-vocab/internal/logging"
+	"wordling/internal/logging"
 )
 
 // CheckInterval 是后台检查到期单词的固定间隔。

@@ -42,12 +42,20 @@ export function OpenSettings() {
   return window['go']['main']['App']['OpenSettings']();
 }
 
+export function QuickAddDismissed() {
+  return window['go']['main']['App']['QuickAddDismissed']();
+}
+
 export function QuitApp() {
   return window['go']['main']['App']['QuitApp']();
 }
 
 export function QuizDismissed() {
   return window['go']['main']['App']['QuizDismissed']();
+}
+
+export function ResetHotkeys() {
+  return window['go']['main']['App']['ResetHotkeys']();
 }
 
 export function ResetWordsForRelearning(arg1) {
@@ -68,6 +76,10 @@ export function SetClickThrough(arg1) {
 
 export function SetDoNotDisturb(arg1) {
   return window['go']['main']['App']['SetDoNotDisturb'](arg1);
+}
+
+export function SetHotkey(arg1, arg2) {
+  return window['go']['main']['App']['SetHotkey'](arg1, arg2);
 }
 
 export function SkipCurrent() {

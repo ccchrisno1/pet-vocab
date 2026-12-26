@@ -4,10 +4,10 @@ import (
 	"fmt"
 	"time"
 
-	"pet-vocab/internal/ebbinghaus"
-	"pet-vocab/internal/logging"
-	"pet-vocab/internal/platform"
-	"pet-vocab/internal/scoring"
+	"wordling/internal/ebbinghaus"
+	"wordling/internal/logging"
+	"wordling/internal/platform"
+	"wordling/internal/scoring"
 
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 )
@@ -162,11 +162,14 @@ func (a *App) showReviewBatch(batch *reviewBatch, source string) bool {
 		return false
 	}
 	a.mu.Lock()
-	if a.session != nil {
+	if a.session != nil || a.quickAddOpen {
 		current := a.currentCardLocked()
+		quickAddOpen := a.quickAddOpen
 		a.mu.Unlock()
 		if current != nil {
 			logging.Debugf("上一组复习尚未完成（当前单词 %s），本次跳过", current.Word)
+		} else if quickAddOpen {
+			logging.Debugf("正在快速添加单词，本次跳过复习")
 		}
 		return false
 	}
@@ -187,6 +190,10 @@ func (a *App) triggerQuiz() bool {
 	}
 	if a.isDoNotDisturbActive() {
 		logging.Debugf("勿扰模式已开启，跳过到点复习")
+		return false
+	}
+	if a.isQuickAddOpen() {
+		logging.Debugf("正在快速添加单词，跳过到点复习")
 		return false
 	}
 	now := time.Now()
@@ -218,6 +225,10 @@ func (a *App) StartReview() bool {
 	}
 	if a.isDoNotDisturbActive() {
 		logging.Debugf("勿扰模式已开启，跳过手动复习")
+		return false
+	}
+	if a.isQuickAddOpen() {
+		a.emitPetNotice("先完成正在添加的单词，再开始复习")
 		return false
 	}
 	if a.currentCard() != nil {

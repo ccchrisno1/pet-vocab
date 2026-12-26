@@ -7,11 +7,11 @@ import (
 	"sync"
 	"time"
 
-	"pet-vocab/internal/ecdict"
-	"pet-vocab/internal/logging"
-	"pet-vocab/internal/platform"
-	"pet-vocab/internal/scheduler"
-	"pet-vocab/internal/storage"
+	"wordling/internal/ecdict"
+	"wordling/internal/logging"
+	"wordling/internal/platform"
+	"wordling/internal/scheduler"
+	"wordling/internal/storage"
 
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 )
@@ -24,7 +24,7 @@ const (
 	idleWindowHeight = 480
 
 	// 设置窗口是独立的普通桌面窗口（标准标题栏、可缩放、可最小化/关闭）。
-	settingsWindowTitle     = "PetVocab 设置"
+	settingsWindowTitle     = "wordling 设置"
 	settingsWindowWidth     = 840
 	settingsWindowHeight    = 860
 	settingsWindowMinWidth  = 680
@@ -38,9 +38,13 @@ type App struct {
 	scheduler      *scheduler.Scheduler
 	mu             sync.Mutex
 	session        *quizSession // 当前正在复习的一组单词
+	quickAddOpen   bool         // 桌宠窗口正在显示快速添加卡片
 	dataDir        string
 	dictMu         sync.Mutex
 	dict           *ecdict.Dictionary
+	hotkeySyncMu   sync.Mutex
+	hotkeySnapshot string
+	hotkeyRetryAt  time.Time
 	doNotDisturbMu sync.Mutex
 	doNotDisturb   doNotDisturbState
 
@@ -74,7 +78,7 @@ func (a *App) startup(ctx context.Context) {
 	a.dataDir = filepath.Dir(dbFile)
 
 	if a.settingsOnly {
-		logging.Infof("PetVocab 设置窗口后端已启动，pid=%d，数据库=%s", os.Getpid(), dbFile)
+		logging.Infof("wordling 设置窗口后端已启动，pid=%d，数据库=%s", os.Getpid(), dbFile)
 		if a.parentPID > 0 {
 			go func() {
 				// 主程序退出（或被 wails dev 重启）后，设置窗口也随之关闭，避免留下孤儿窗口。
@@ -93,10 +97,13 @@ func (a *App) startup(ctx context.Context) {
 	// 内置的艾宾浩斯节奏自动运行，每 30 秒检查一次是否有到期分组。
 	a.scheduler = scheduler.New(a.triggerQuiz)
 	a.scheduler.Start()
-	logging.Infof("PetVocab 后端已启动，数据库=%s，使用内置艾宾浩斯复习计划", dbFile)
+	logging.Infof("wordling 后端已启动，数据库=%s，使用内置艾宾浩斯复习计划", dbFile)
 
 	// 桌宠只驻留在系统托盘，不出现在任务栏；设置窗口进程保持正常的任务栏按钮。
+	platform.MigrateLegacyAutoStart()
 	if hwnd := platform.MainWindowHandle(); hwnd != 0 {
+		platform.InstallPetWindowHook(hwnd)
+		platform.SetGlobalHotkeyHandler(a.handleGlobalHotkey)
 		platform.HideWindowFromTaskbar(hwnd)
 		platform.SetPetMenuHandler(a.handlePetMenuCommand)
 		if err := platform.AddTrayIcon(hwnd); err != nil {
@@ -106,9 +113,10 @@ func (a *App) startup(ctx context.Context) {
 		}
 		// 启动时默认停靠到右下角并缩到右边缘；之后由拖动吸附和悬停展开逻辑接管。
 		platform.DockPetToRightEdge(hwnd)
+		a.syncGlobalHotkeys()
 	}
 
-	// 持续检查复习组中的单词是否被设置窗口删除或重命名。
+	// 持续检查设置窗口（独立进程）对单词和快捷键设置的修改。
 	go a.watchExternalChanges(ctx)
 }
 
@@ -141,7 +149,7 @@ func (a *App) shutdown(ctx context.Context) {
 		a.store.Close()
 	}
 	a.closeDictionary()
-	logging.Infof("PetVocab 后端已关闭")
+	logging.Infof("wordling 后端已关闭")
 }
 
 func (a *App) closeDictionary() {
@@ -180,6 +188,7 @@ func (a *App) watchExternalChanges(ctx context.Context) {
 			return
 		case <-ticker.C:
 			a.syncQuizWithStore()
+			a.syncGlobalHotkeys()
 		}
 	}
 }

@@ -8,15 +8,18 @@ import (
 	"sort"
 	"strings"
 
-	"pet-vocab/internal/logging"
+	"wordling/internal/logging"
 )
 
 const (
-	appDataFolderName = "PetVocab"
-	dbFileName        = "pet-vocab.db"
+	appDataFolderName       = "wordling"
+	legacyAppDataFolderName = "PetVocab" // 改名前的应用数据目录
+	dbFileName              = "wordling.db"
+	legacyDBFileName        = "pet-vocab.db" // 改名前的数据库文件名
+	dictionaryCacheFileName = "ecdict-v1.db"
 )
 
-// appDataDir 返回当前用户的 PetVocab 数据目录（Windows 上是 %APPDATA%\PetVocab）。
+// appDataDir 返回当前用户的 wordling 数据目录（Windows 上是 %APPDATA%\wordling）。
 func appDataDir() (string, error) {
 	base, err := os.UserConfigDir()
 	if err != nil {
@@ -26,7 +29,47 @@ func appDataDir() (string, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", fmt.Errorf("创建应用数据目录 %s 失败: %w", dir, err)
 	}
+	migrateLegacyAppData(base, dir)
 	return dir, nil
+}
+
+// migrateLegacyAppData 把改名前的用户数据复制到新的应用数据目录。
+// 只复制数据库和已解压的词典缓存，不移动旧文件，避免升级失败时丢失数据。
+func migrateLegacyAppData(base, dir string) {
+	oldDir := filepath.Join(base, legacyAppDataFolderName)
+	if filepath.Clean(oldDir) == filepath.Clean(dir) {
+		return
+	}
+	if info, err := os.Stat(oldDir); err != nil || !info.IsDir() {
+		return
+	}
+
+	files := []struct {
+		srcName string
+		dstName string
+	}{
+		{legacyDBFileName, dbFileName},
+		{dictionaryCacheFileName, dictionaryCacheFileName},
+	}
+	for _, file := range files {
+		dst := filepath.Join(dir, file.dstName)
+		if _, err := os.Stat(dst); err == nil {
+			continue
+		} else if !os.IsNotExist(err) {
+			logging.Warnf("检查迁移目标 %s 失败: %v", dst, err)
+			continue
+		}
+		src := filepath.Join(oldDir, file.srcName)
+		info, err := os.Stat(src)
+		if err != nil || !info.Mode().IsRegular() {
+			continue
+		}
+		if err := copyFileAtomic(src, dst); err != nil {
+			logging.Warnf("迁移旧版数据文件失败（%s -> %s）: %v", src, dst, err)
+			continue
+		}
+		logging.Infof("已迁移旧版数据文件: %s -> %s", src, dst)
+	}
 }
 
 // appDatabasePath 返回用户数据目录下的数据库路径。
@@ -63,14 +106,15 @@ func appDatabasePath() (string, error) {
 }
 
 // legacyDatabaseCandidates 返回旧版本可能写入的数据库位置，按修改时间从新到旧排序。
+// 同时兼容改名前的 pet-vocab.db 和改名后的 wordling.db。
 func legacyDatabaseCandidates() []string {
 	seen := make(map[string]bool)
-	candidates := make([]string, 0, 2)
-	add := func(dir string) {
+	candidates := make([]string, 0, 4)
+	add := func(dir, name string) {
 		if dir == "" {
 			return
 		}
-		path := filepath.Join(filepath.Clean(dir), dbFileName)
+		path := filepath.Join(filepath.Clean(dir), name)
 		key := strings.ToLower(path)
 		if seen[key] {
 			return
@@ -82,10 +126,12 @@ func legacyDatabaseCandidates() []string {
 	}
 
 	if exe, err := os.Executable(); err == nil {
-		add(filepath.Dir(exe))
+		add(filepath.Dir(exe), dbFileName)
+		add(filepath.Dir(exe), legacyDBFileName)
 	}
 	if wd, err := os.Getwd(); err == nil {
-		add(wd)
+		add(wd, dbFileName)
+		add(wd, legacyDBFileName)
 	}
 
 	sort.SliceStable(candidates, func(i, j int) bool {
@@ -111,7 +157,7 @@ func copyFileAtomic(src, dst string) error {
 	}
 	defer in.Close()
 
-	tmp, err := os.CreateTemp(filepath.Dir(dst), ".pet-vocab-migrate-*")
+	tmp, err := os.CreateTemp(filepath.Dir(dst), ".wordling-migrate-*")
 	if err != nil {
 		return err
 	}
@@ -132,6 +178,6 @@ func copyFileAtomic(src, dst string) error {
 	if err := os.Rename(tmpName, dst); err != nil {
 		return err
 	}
-	logging.Debugf("复制旧数据库 %s -> %s（%d 字节）", src, dst, info.Size())
+	logging.Debugf("复制旧数据文件 %s -> %s（%d 字节）", src, dst, info.Size())
 	return nil
 }

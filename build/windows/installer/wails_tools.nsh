@@ -5,13 +5,13 @@
 !include "FileFunc.nsh"
 
 !ifndef INFO_PROJECTNAME
-    !define INFO_PROJECTNAME "pet-vocab"
+    !define INFO_PROJECTNAME "wordling"
 !endif
 !ifndef INFO_COMPANYNAME
-    !define INFO_COMPANYNAME "PetVocab"
+    !define INFO_COMPANYNAME "wordling"
 !endif
 !ifndef INFO_PRODUCTNAME
-    !define INFO_PRODUCTNAME "PetVocab"
+    !define INFO_PRODUCTNAME "wordling"
 !endif
 !ifndef INFO_PRODUCTVERSION
     !define INFO_PRODUCTVERSION "0.1.0"

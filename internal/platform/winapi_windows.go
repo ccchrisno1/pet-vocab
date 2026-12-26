@@ -3,30 +3,36 @@
 package platform
 
 import (
+	"runtime"
 	"sync"
 	"syscall"
 	"unsafe"
 )
 
 var (
-	user32                  = syscall.NewLazyDLL("user32.dll")
-	procFindWindowW         = user32.NewProc("FindWindowW")
-	procGetWindowLongPtrW   = user32.NewProc("GetWindowLongPtrW")
-	procSetWindowLongPtrW   = user32.NewProc("SetWindowLongPtrW")
-	procCallWindowProcW     = user32.NewProc("CallWindowProcW")
-	procDefWindowProcW      = user32.NewProc("DefWindowProcW")
-	procGetWindowRect       = user32.NewProc("GetWindowRect")
-	procGetDpiForWindow     = user32.NewProc("GetDpiForWindow")
-	procLoadCursorW         = user32.NewProc("LoadCursorW")
-	procSetCursor           = user32.NewProc("SetCursor")
-	procGetCursorPos        = user32.NewProc("GetCursorPos")
-	procClientToScreen      = user32.NewProc("ClientToScreen")
-	procGetAsyncKeyState    = user32.NewProc("GetAsyncKeyState")
-	procSetWindowPos        = user32.NewProc("SetWindowPos")
-	procMonitorFromWindow   = user32.NewProc("MonitorFromWindow")
-	procGetMonitorInfoW     = user32.NewProc("GetMonitorInfoW")
-	procShowWindow          = user32.NewProc("ShowWindow")
-	procSetForegroundWindow = user32.NewProc("SetForegroundWindow")
+	user32                       = syscall.NewLazyDLL("user32.dll")
+	procFindWindowW              = user32.NewProc("FindWindowW")
+	procGetWindowLongPtrW        = user32.NewProc("GetWindowLongPtrW")
+	procSetWindowLongPtrW        = user32.NewProc("SetWindowLongPtrW")
+	procCallWindowProcW          = user32.NewProc("CallWindowProcW")
+	procDefWindowProcW           = user32.NewProc("DefWindowProcW")
+	procGetWindowRect            = user32.NewProc("GetWindowRect")
+	procGetDpiForWindow          = user32.NewProc("GetDpiForWindow")
+	procLoadCursorW              = user32.NewProc("LoadCursorW")
+	procSetCursor                = user32.NewProc("SetCursor")
+	procGetCursorPos             = user32.NewProc("GetCursorPos")
+	procClientToScreen           = user32.NewProc("ClientToScreen")
+	procGetAsyncKeyState         = user32.NewProc("GetAsyncKeyState")
+	procGetForegroundWindow      = user32.NewProc("GetForegroundWindow")
+	procGetWindowThreadProcessID = user32.NewProc("GetWindowThreadProcessId")
+	procAttachThreadInput        = user32.NewProc("AttachThreadInput")
+	procBringWindowToTop         = user32.NewProc("BringWindowToTop")
+	procGetCurrentThreadID       = kernel32.NewProc("GetCurrentThreadId")
+	procSetWindowPos             = user32.NewProc("SetWindowPos")
+	procMonitorFromWindow        = user32.NewProc("MonitorFromWindow")
+	procGetMonitorInfoW          = user32.NewProc("GetMonitorInfoW")
+	procShowWindow               = user32.NewProc("ShowWindow")
+	procSetForegroundWindow      = user32.NewProc("SetForegroundWindow")
 )
 
 const (
@@ -52,6 +58,8 @@ const (
 
 	monitorDefaultToNearest = 0x00000002
 	swRestore               = 9
+	swShow                  = 5
+	wmActivateWindow        = 0x8003
 )
 
 // Rect 矩形（坐标含义看上下文：客户区 or 屏幕）。
@@ -78,7 +86,7 @@ func MainWindowHandle() uintptr {
 	if h != 0 {
 		return h
 	}
-	h = findWindowByTitle("PetVocab")
+	h = findWindowByTitle("wordling")
 	if h != 0 {
 		hwndMu.Lock()
 		cachedHwnd = h
@@ -169,6 +177,60 @@ func ActivateWindowByTitle(title string) bool {
 		return false
 	}
 	procShowWindow.Call(hwnd, swRestore)
-	procSetForegroundWindow.Call(hwnd)
+	forceForegroundWindow(hwnd)
 	return true
+}
+
+// ActivateWindow 显示并激活指定窗口，让刚弹出的输入框能直接接收键盘输入。
+// 通过窗口消息在桌宠所在的 UI 线程上调用 SetForegroundWindow，并临时附加
+// 前台窗口的输入线程，避免 Windows 的前台锁定把焦点留在浏览器里。
+func ActivateWindow(hwnd uintptr) {
+	if hwnd == 0 {
+		return
+	}
+	ensurePetSubclass(hwnd)
+	procSendMessageW.Call(hwnd, wmActivateWindow, 0, 0)
+}
+
+func handleActivationWindowMessage(hwnd uintptr, msg uint32) (uintptr, bool) {
+	if msg != wmActivateWindow {
+		return 0, false
+	}
+	if hwnd == 0 {
+		return 0, true
+	}
+	procShowWindow.Call(hwnd, swShow)
+	forceForegroundWindow(hwnd)
+	return 1, true
+}
+
+// forceForegroundWindow 在 Windows 前台锁定下尽量把窗口切到前台。
+// AttachThreadInput 要让当前线程和前景窗口线程共享输入状态；调用结束后立即解除。
+func forceForegroundWindow(hwnd uintptr) {
+	if hwnd == 0 {
+		return
+	}
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+
+	foreground, _, _ := procGetForegroundWindow.Call()
+	if foreground == hwnd {
+		procSetForegroundWindow.Call(hwnd)
+		return
+	}
+	var foregroundThread uintptr
+	if foreground != 0 {
+		foregroundThread, _, _ = procGetWindowThreadProcessID.Call(foreground, 0)
+	}
+	currentThread, _, _ := procGetCurrentThreadID.Call()
+	attached := false
+	if foregroundThread != 0 && foregroundThread != currentThread {
+		ok, _, _ := procAttachThreadInput.Call(currentThread, foregroundThread, 1)
+		attached = ok != 0
+	}
+	procBringWindowToTop.Call(hwnd)
+	procSetForegroundWindow.Call(hwnd)
+	if attached {
+		procAttachThreadInput.Call(currentThread, foregroundThread, 0)
+	}
 }

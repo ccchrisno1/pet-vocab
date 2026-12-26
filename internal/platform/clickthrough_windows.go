@@ -58,20 +58,38 @@ func EnableHitTest(hwnd uintptr, onClick func()) {
 	procSetWindowLongPtrW.Call(hwnd, uintPtrFromInt32(gwlExStyle), ex)
 	lastTransparent = true
 
-	hitMu.Lock()
-	already := subclassed
-	hitMu.Unlock()
-	if !already {
-		cb := syscall.NewCallback(petWndProc)
-		r, _, _ := procSetWindowLongPtrW.Call(hwnd, uintPtrFromInt32(gwlWndProc), cb)
-		hitMu.Lock()
-		origProc = uintptr(r)
-		subclassed = true
-		hitMu.Unlock()
-		logInfof("EnableHitTest: 子类化窗口过程，原 WNDPROC=0x%X", uintptr(r))
-	}
+	ensurePetSubclass(hwnd)
 
 	startInteractWatcher(hwnd)
+}
+
+// ensurePetSubclass 给桌宠窗口安装一次子类化窗口过程。
+// 托盘、右键菜单和全局快捷键都依赖它接收原生窗口消息。
+func ensurePetSubclass(hwnd uintptr) {
+	if hwnd == 0 {
+		hwnd = MainWindowHandle()
+	}
+	if hwnd == 0 {
+		logWarnf("安装桌宠窗口子类化失败: 找不到窗口")
+		return
+	}
+
+	hitMu.Lock()
+	defer hitMu.Unlock()
+	if subclassed {
+		return
+	}
+	cb := syscall.NewCallback(petWndProc)
+	r, _, _ := procSetWindowLongPtrW.Call(hwnd, uintPtrFromInt32(gwlWndProc), cb)
+	origProc = uintptr(r)
+	subclassed = true
+	logInfof("已子类化桌宠窗口过程，原 WNDPROC=0x%X", uintptr(r))
+}
+
+// InstallPetWindowHook 只安装窗口子类化，不启用宠物热区命中测试。
+// 桌宠进程启动时提前调用，确保托盘消息和全局快捷键消息不会在子类化之前丢失。
+func InstallPetWindowHook(hwnd uintptr) {
+	ensurePetSubclass(hwnd)
 }
 
 // DisableHitTest 关闭闲置态交互，让整扇窗口可交互（弹测验卡时使用）。
@@ -270,6 +288,12 @@ func stopInteractWatcher() {
 func petWndProc(hwnd uintptr, msg uint32, wparam, lparam uintptr) uintptr {
 	if msg == wmPetContextMenu {
 		return uintptr(showPetContextMenuOnUIThread(hwnd))
+	}
+	if ret, handled := handleActivationWindowMessage(hwnd, msg); handled {
+		return ret
+	}
+	if ret, handled := handleHotkeyWindowMessage(hwnd, msg, wparam); handled {
+		return ret
 	}
 	if ret, handled := handleTrayWindowMessage(hwnd, msg, lparam); handled {
 		return ret

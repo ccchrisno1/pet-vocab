@@ -231,3 +231,58 @@ html, body {
   max-height: 100px;
   overflow-y: auto;
 }
+
+/* ===== 快速添加单词卡片 ===== */
+.quick-add-card {
+  width: 280px;
+  padding: 13px 14px 12px;
+}
+.quick-add-card__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+.quick-add-card__title {
+  color: #2c3e50;
+  font-size: 14px;
+  font-weight: 700;
+}
+.quick-add-card__word {
+  margin-bottom: 4px;
+  font-size: 18px;
+  font-weight: 700;
+}
+.quick-add-card__word[readonly] {
+  background: #f7fbff;
+  color: #2c3e50;
+}
+.quick-add-card .quiz-card__phonetic-line {
+  min-height: 20px;
+  margin: 0 0 5px;
+}
+.quick-add-card__status {
+  min-height: 16px;
+  margin-bottom: 6px;
+  color: #8fa1b0;
+  font-size: 10px;
+  line-height: 1.5;
+}
+.quick-add-card__status.is-ok { color: #1e8e5a; }
+.quick-add-card__status.is-warn { color: #b9770e; }
+.quick-add-card__status.is-error { color: #c0392b; }
+.quick-add-card__translation {
+  display: block;
+  min-height: 72px;
+  resize: none;
+  margin-bottom: 0;
+  font-size: 13px;
+  line-height: 1.55;
+}
+.quick-add-card__hint {
+  margin-top: 5px;
+  color: #95a5a6;
+  font-size: 10px;
+  line-height: 1.4;
+}
+.quick-add-card .quiz-card__actions { margin-top: 8px; }

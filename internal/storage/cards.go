@@ -4,7 +4,7 @@ import (
 	"database/sql"
 	"time"
 
-	"pet-vocab/internal/ebbinghaus"
+	"wordling/internal/ebbinghaus"
 )
 
 // --- 记忆卡操作 ---

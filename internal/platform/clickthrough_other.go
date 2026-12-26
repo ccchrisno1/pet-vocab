@@ -11,6 +11,7 @@ type Rect struct {
 }
 
 func EnableHitTest(hwnd uintptr, onClick func()) {}
+func InstallPetWindowHook(hwnd uintptr)          {}
 func DisableHitTest()                            {}
 func UpdatePetRect(r Rect)                       {}
 
@@ -19,6 +20,7 @@ func GetDPIScale(hwnd uintptr) float64              { return 1 }
 func GetWindowBounds(hwnd uintptr) Rect             { return Rect{} }
 func MoveWindowToPosition(hwnd uintptr, x, y int32) {}
 func ActivateWindowByTitle(title string) bool       { return false }
+func ActivateWindow(hwnd uintptr)                   {}
 func ShowPetContextMenu(hwnd uintptr) int           { return 0 }
 func WaitForProcessExit(pid int)                    { select {} }
 func DockPetToRightEdge(hwnd uintptr) bool          { return false }

@@ -1,7 +1,7 @@
 package main
 
 import (
-	"pet-vocab/internal/platform"
+	"wordling/internal/platform"
 
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 )

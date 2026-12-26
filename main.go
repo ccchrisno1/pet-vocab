@@ -9,7 +9,7 @@ import (
 	"strconv"
 	"strings"
 
-	"pet-vocab/internal/logging"
+	"wordling/internal/logging"
 
 	"github.com/wailsapp/wails/v2"
 	"github.com/wailsapp/wails/v2/pkg/options"
@@ -24,20 +24,20 @@ var frontendFS embed.FS
 
 // 同一个 exe 以两种模式运行：
 //   - 默认（桌宠模式）：透明、置顶、点击穿透的小窗口，只能放宠物和测验卡；
-//   - 设置模式（PETVOCAB_MODE=settings）：由桌宠进程启动的独立进程，是标准可缩放桌面窗口。
+//   - 设置模式（WORDLING_MODE=settings）：由桌宠进程启动的独立进程，是标准可缩放桌面窗口。
 //
 // 因为 Wails v2 一个进程只有一个窗口，用独立进程就能获得真正的第二扇原生窗口，
 // 同时也彻底避免设置页继承桌宠窗口的透明/点击穿透样式。
 func main() {
-	settingsOnly := strings.EqualFold(strings.TrimSpace(os.Getenv("PETVOCAB_MODE")), "settings")
+	settingsOnly := strings.EqualFold(strings.TrimSpace(os.Getenv("WORDLING_MODE")), "settings")
 	parentPID := 0
-	if raw := strings.TrimSpace(os.Getenv("PETVOCAB_PARENT_PID")); raw != "" {
+	if raw := strings.TrimSpace(os.Getenv("WORDLING_PARENT_PID")); raw != "" {
 		parentPID, _ = strconv.Atoi(raw)
 	}
 
-	logName := "petvocab.log"
+	logName := "wordling.log"
 	if settingsOnly {
-		logName = "petvocab-settings.log"
+		logName = "wordling-settings.log"
 	}
 	logPath := filepath.Join(os.TempDir(), logName)
 	if err := logging.EnableFile(logPath); err != nil {
@@ -66,7 +66,7 @@ func main() {
 
 func runPetWindow(assets fs.FS, app *App) {
 	err := wails.Run(&options.App{
-		Title: "PetVocab",
+		Title: "wordling",
 		// 桌宠窗口只包围宠物、气泡和测验卡；停靠时会被移到屏幕右边缘外侧。
 		Width:  idleWindowWidth,
 		Height: idleWindowHeight,

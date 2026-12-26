@@ -24,9 +24,13 @@ export function OpenPetContextMenu():Promise<void>;
 
 export function OpenSettings():Promise<void>;
 
+export function QuickAddDismissed():Promise<void>;
+
 export function QuitApp():Promise<void>;
 
 export function QuizDismissed():Promise<void>;
+
+export function ResetHotkeys():Promise<void>;
 
 export function ResetWordsForRelearning(arg1:Array<string>):Promise<number>;
 
@@ -37,6 +41,8 @@ export function SetAutoStart(arg1:boolean):Promise<void>;
 export function SetClickThrough(arg1:boolean):Promise<void>;
 
 export function SetDoNotDisturb(arg1:boolean):Promise<void>;
+
+export function SetHotkey(arg1:string,arg2:string):Promise<void>;
 
 export function SkipCurrent():Promise<boolean>;
 

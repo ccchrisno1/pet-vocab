@@ -3,8 +3,8 @@ package main
 import (
 	"math/rand"
 
-	"pet-vocab/internal/ecdict"
-	"pet-vocab/internal/storage"
+	"wordling/internal/ecdict"
+	"wordling/internal/storage"
 )
 
 // quizScope 是某一次提问的范围：通常对应一个词性，如“名词”或“形容词”。

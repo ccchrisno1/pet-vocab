@@ -27,6 +27,10 @@ type Sense struct {
 var (
 	leadingBracketRe = regexp.MustCompile(`^\[[^\]]+\]\s*`)
 	posPrefixRe      = regexp.MustCompile(`^([A-Za-z]{1,7}\.)\s*`)
+	// 有些词条把词形变化说明写在释义后的括号里，例如：
+	// “v. 沮丧的( dispirited的过去分词 )”。括号里不是要考的词义，
+	// 但前面的中文释义仍然有效，需要保留。
+	inflectionNoteRe = regexp.MustCompile(`[（(][^()（）]*的(?:过去式|过去分词|现在分词|复数|第三人称单数|比较级|最高级|缩写)[^()（）]*[）)]`)
 )
 
 var posLabels = map[string]string{
@@ -201,7 +205,7 @@ func parseMeaningLines(translation string) []parsedMeaningLine {
 			}
 			return false
 		}) {
-			meaning := strings.TrimSpace(part)
+			meaning := strings.TrimSpace(inflectionNoteRe.ReplaceAllString(part, ""))
 			if meaning == "" || looksLikeInflectionNote(meaning) || strings.Contains(meaning, "人名") || strings.Contains(meaning, "地名") {
 				continue
 			}

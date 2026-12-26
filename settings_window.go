@@ -7,8 +7,8 @@ import (
 	"strconv"
 	"strings"
 
-	"pet-vocab/internal/logging"
-	"pet-vocab/internal/platform"
+	"wordling/internal/logging"
+	"wordling/internal/platform"
 
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 )
@@ -18,7 +18,7 @@ func (a *App) QuitApp() {
 	if a.settingsOnly {
 		return
 	}
-	logging.Infof("用户选择退出 PetVocab")
+	logging.Infof("用户选择退出 wordling")
 	if a.ctx != nil {
 		runtime.Quit(a.ctx)
 	}
@@ -110,11 +110,11 @@ func settingsChildEnv() []string {
 			key = kv[:i]
 		}
 		switch strings.ToUpper(key) {
-		case "DEVSERVER", "PETVOCAB_MODE", "PETVOCAB_PARENT_PID":
+		case "DEVSERVER", "WORDLING_MODE", "WORDLING_PARENT_PID":
 			continue
 		}
 		out = append(out, kv)
 	}
-	out = append(out, "PETVOCAB_MODE=settings", "PETVOCAB_PARENT_PID="+strconv.Itoa(os.Getpid()))
+	out = append(out, "WORDLING_MODE=settings", "WORDLING_PARENT_PID="+strconv.Itoa(os.Getpid()))
 	return out
 }

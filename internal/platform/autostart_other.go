@@ -11,3 +11,5 @@ func IsAutoStartEnabled() (bool, error) { return false, nil }
 func SetAutoStart(enabled bool) error {
 	return fmt.Errorf("开机自启目前仅支持 Windows")
 }
+
+func MigrateLegacyAutoStart() {}

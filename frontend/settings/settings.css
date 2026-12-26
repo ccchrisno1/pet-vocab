@@ -1,4 +1,4 @@
-/* ===== PetVocab 设置窗口（独立进程的标准桌面窗口） ===== */
+/* ===== wordling 设置窗口（独立进程的标准桌面窗口） ===== */
 * { margin: 0; padding: 0; box-sizing: border-box; }
 html, body {
   width: 100%;
@@ -588,6 +588,68 @@ body {
   font-size: 12px;
 }
 .app-settings__note { margin: 0; font-size: 11px; line-height: 1.6; color: #95a5a6; }
+.settings-card--hotkeys { display: block; padding: 18px 20px; }
+.hotkey-settings { display: flex; flex-direction: column; }
+.hotkey-settings__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 12px;
+}
+.hotkey-settings__head .btn { flex: none; }
+.hotkey-list {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid #e7eef4;
+  border-radius: 10px;
+  background: #fbfdff;
+}
+.hotkey-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 11px 13px;
+  border-bottom: 1px solid #eef2f5;
+}
+.hotkey-row:last-child { border-bottom: none; }
+.hotkey-row__text { min-width: 0; }
+.hotkey-row__label { color: #2c3e50; font-size: 13px; font-weight: 600; }
+.hotkey-row__desc { margin-top: 3px; color: #7f97aa; font-size: 11px; line-height: 1.5; }
+.hotkey-row__status { margin-top: 4px; color: #95a5a6; font-size: 11px; line-height: 1.4; }
+.hotkey-row__status.is-ok { color: #1e8e5a; }
+.hotkey-row__status.is-error { color: #c0392b; }
+.hotkey-row__status.is-pending { color: #b9770e; }
+.hotkey-key {
+  flex: none;
+  min-width: 142px;
+  padding: 7px 11px;
+  border: 1px solid #c9dbea;
+  border-radius: 8px;
+  background: #f4f9fd;
+  color: #2478b3;
+  font-family: Consolas, "Cascadia Mono", "Microsoft YaHei", monospace;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.4;
+  text-align: center;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s, box-shadow 0.15s;
+}
+.hotkey-key:hover { border-color: #a9cbe4; background: #e6f2fb; }
+.hotkey-key:focus-visible { outline: 2px solid #a9d6f5; outline-offset: 1px; }
+.hotkey-key.is-empty { border-color: #e0e6ed; background: #fff; color: #95a5a6; }
+.hotkey-key.is-capturing {
+  border-color: #5dade2;
+  background: #eaf4fd;
+  color: #2478b3;
+  box-shadow: 0 0 0 2px rgba(93, 173, 226, 0.16);
+}
+.hotkey-settings__hint { margin: 10px 0 0; color: #95a5a6; font-size: 11px; line-height: 1.6; }
+.hotkey-empty { padding: 18px; color: #95a5a6; font-size: 12px; text-align: center; }
 .switch { position: relative; flex: none; display: inline-block; width: 44px; height: 24px; cursor: pointer; }
 .switch input { position: absolute; width: 0; height: 0; opacity: 0; }
 .switch__track {

@@ -1,4 +1,4 @@
-// ===== PetVocab 桌宠窗口逻辑 =====
+// ===== wordling 桌宠窗口逻辑 =====
 // 只负责：桌宠/测验卡、判分交互、点击穿透、拖拽命中区域、打开独立设置窗口。
 // 设置页在另一个进程/窗口里，见 settings/settings.js。
 
@@ -24,6 +24,14 @@ const detailPrompt= document.getElementById('detailPrompt');
 const detailBox   = document.getElementById('detailBox');
 const btnDetail   = document.getElementById('btnDetail');
 const live2dCanvas = document.getElementById('live2dCanvas');
+const quickAddCard = document.getElementById('quickAddCard');
+const quickAddWord = document.getElementById('quickAddWord');
+const quickAddPhonetic = document.getElementById('quickAddPhonetic');
+const quickAddStatus = document.getElementById('quickAddStatus');
+const quickAddTranslation = document.getElementById('quickAddTranslation');
+const btnQuickAddSave = document.getElementById('btnQuickAddSave');
+const btnQuickAddCancel = document.getElementById('btnQuickAddCancel');
+const btnQuickAddSpeak = document.getElementById('btnQuickAddSpeak');
 
 let currentWord = '';
 let groupIndex  = 1;
@@ -32,6 +40,11 @@ let lastResult  = null;
 let answerLocked = false; // 当前卡已判分或正在提交，防止重复提交
 let imeComposing = false; // 中文输入法正在选词
 let live2dModel = null;
+let quickAddSession = 0;
+let quickAddLookupLoading = false;
+let quickAddSaving = false;
+let quickAddDict = { phonetic: '', definition: '', forms: '', tags: '' };
+let quickAddDismissTimer = null;
 
 // ===== 点击穿透控制 =====
 // 闲置且没有测验卡时：开启「宠物热区可点可拖 + 透明区穿透」；
@@ -44,8 +57,9 @@ function setThrough(enabled) {
 }
 
 function isQuizOpen() { return !quizCard.classList.contains('hidden'); }
+function isQuickAddOpen() { return !quickAddCard.classList.contains('hidden'); }
 function syncInteraction() {
-  return setThrough(!isQuizOpen());
+  return setThrough(!isQuizOpen() && !isQuickAddOpen());
 }
 
 // ===== Live2D 桌宠 =====
@@ -150,6 +164,177 @@ function speakWord(word) {
   }
 }
 
+// ===== 全局快捷键：剪贴板快速添加单词 =====
+function quickAddErrorText(err) {
+  if (!err) return '未知错误';
+  if (typeof err === 'string') return err;
+  return err.message || String(err);
+}
+
+function emptyQuickAddDict() {
+  return { phonetic: '', definition: '', forms: '', tags: '' };
+}
+
+function setQuickAddStatus(text, kind = '') {
+  quickAddStatus.textContent = text || '';
+  quickAddStatus.className = 'quick-add-card__status' + (kind ? ' is-' + kind : '');
+}
+
+function setQuickAddControlsDisabled(disabled) {
+  [quickAddWord, quickAddTranslation, btnQuickAddSave, btnQuickAddSpeak].forEach((el) => {
+    el.disabled = disabled;
+  });
+}
+
+function clearQuickAddDismissTimer() {
+  if (quickAddDismissTimer !== null) {
+    clearTimeout(quickAddDismissTimer);
+    quickAddDismissTimer = null;
+  }
+}
+
+function notifyQuickAddDismissed(delay = 250) {
+  const session = quickAddSession;
+  clearQuickAddDismissTimer();
+  quickAddDismissTimer = setTimeout(() => {
+    quickAddDismissTimer = null;
+    if (session !== quickAddSession) return;
+    if (backend && backend.QuickAddDismissed) {
+      Promise.resolve(backend.QuickAddDismissed()).catch((err) => console.warn('收起快速添加卡片失败', err));
+    }
+  }, delay);
+}
+
+function closeQuickAdd({ dismissDelay = 250 } = {}) {
+  quickAddSession++;
+  quickAddLookupLoading = false;
+  quickAddSaving = false;
+  quickAddCard.classList.add('hidden');
+  quickAddWord.value = '';
+  quickAddTranslation.value = '';
+  quickAddPhonetic.textContent = '';
+  setQuickAddStatus('');
+  notifyQuickAddDismissed(dismissDelay);
+  syncInteraction();
+  setPetState('idle');
+}
+
+async function openQuickAdd(rawWord) {
+  if (!backend) return;
+  const word = String(rawWord || '').trim();
+  if (!word) return;
+
+  clearQuickAddDismissTimer();
+  const session = ++quickAddSession;
+  quickAddSaving = false;
+  quickAddLookupLoading = true;
+  quickAddDict = emptyQuickAddDict();
+  quickAddWord.value = word;
+  quickAddPhonetic.textContent = '正在查词…';
+  quickAddTranslation.value = '';
+  setQuickAddControlsDisabled(true);
+  btnQuickAddCancel.disabled = false;
+  setQuickAddStatus('正在从本地词典查词…');
+  quickAddCard.classList.remove('hidden');
+  syncInteraction();
+  cancelPronunciation();
+  setPetState('excited');
+  showSpeech('已读取剪贴板，确认一下就收进单词本~', 2000);
+  setTimeout(() => {
+    if (session === quickAddSession && isQuickAddOpen() && pet.classList.contains('pet--excited')) {
+      setPetState('idle');
+    }
+  }, 1600);
+  setTimeout(() => {
+    // 查词较慢时先让单词输入框保持可见；查词完成后会改为聚焦中文释义输入框。
+    if (session === quickAddSession && isQuickAddOpen() && quickAddLookupLoading) {
+      quickAddWord.focus();
+    }
+  }, 300);
+
+  try {
+    const entry = await backend.LookupWord(word);
+    if (session !== quickAddSession) return;
+    if (entry && entry.word) {
+      quickAddWord.value = entry.word;
+      const phonetic = String(entry.phonetic || '').trim().replace(/^\/+|\/+$/g, '');
+      quickAddPhonetic.textContent = phonetic ? `/${phonetic}/` : '暂无音标';
+      quickAddTranslation.value = entry.translation || '';
+      quickAddDict = {
+        phonetic: entry.phonetic || '',
+        definition: entry.definition || '',
+        forms: entry.forms || '',
+        tags: entry.tags || '',
+      };
+      if ((entry.translation || '').trim()) {
+        setQuickAddStatus('已从本地词典填充，可按 Enter 保存。', 'ok');
+      } else {
+        setQuickAddStatus('已匹配词条，请补充中文释义后保存。', 'warn');
+      }
+    } else {
+      quickAddPhonetic.textContent = '暂无音标';
+      setQuickAddStatus('本地词典未收录，可直接填写中文释义后保存。', 'warn');
+    }
+  } catch (err) {
+    if (session !== quickAddSession) return;
+    quickAddPhonetic.textContent = '暂无音标';
+    setQuickAddStatus('查询本地词典失败：' + quickAddErrorText(err), 'error');
+  } finally {
+    if (session === quickAddSession && isQuickAddOpen()) {
+      quickAddLookupLoading = false;
+      setQuickAddControlsDisabled(false);
+      quickAddTranslation.focus();
+    }
+  }
+}
+
+async function saveQuickAdd() {
+  if (!backend || !isQuickAddOpen() || quickAddSaving || quickAddLookupLoading) return;
+  const word = quickAddWord.value.trim();
+  const translation = quickAddTranslation.value.trim();
+  if (!word) {
+    setQuickAddStatus('没有可保存的单词。', 'error');
+    return;
+  }
+  if (!translation) {
+    setQuickAddStatus('请先填写中文释义再保存。', 'error');
+    quickAddTranslation.focus();
+    return;
+  }
+
+  quickAddSaving = true;
+  setQuickAddControlsDisabled(true);
+  btnQuickAddCancel.disabled = true;
+  setQuickAddStatus('正在保存…');
+  const session = quickAddSession;
+  try {
+    await backend.SaveWordForm({
+      originalWord: '',
+      word,
+      phonetic: quickAddDict.phonetic,
+      translation,
+      definition: quickAddDict.definition,
+      forms: quickAddDict.forms,
+      tags: quickAddDict.tags,
+    });
+    if (session !== quickAddSession) return;
+    closeQuickAdd({ dismissDelay: 900 });
+    setPetState('happy');
+    showEmote('👍');
+    showSpeech(`已添加 ${word}`, 1800);
+    setTimeout(() => {
+      if (!isQuizOpen() && !isQuickAddOpen() && pet.classList.contains('pet--happy')) setPetState('idle');
+    }, 1800);
+  } catch (err) {
+    if (session !== quickAddSession || !isQuickAddOpen()) return;
+    quickAddSaving = false;
+    setQuickAddControlsDisabled(false);
+    btnQuickAddCancel.disabled = false;
+    setQuickAddStatus('添加失败：' + quickAddErrorText(err), 'error');
+    quickAddTranslation.focus();
+  }
+}
+
 function shakeInput() {
   answerInput.classList.remove('shake');
   void answerInput.offsetWidth; // reflow，让动画可以重复播放
@@ -236,6 +421,18 @@ EventsOn && EventsOn('quiz:cancel', () => {
   setPetState('idle');
   syncInteraction();
   setTimeout(notifyQuizDismissed, 250);
+});
+
+// 全局快捷键读取剪贴板后，后端推送 quickadd:show；卡片内自动查词并允许修改释义。
+EventsOn && EventsOn('quickadd:show', (payload) => {
+  if (isQuizOpen()) {
+    showSpeech('先完成当前复习再添加单词~', 1800);
+    if (backend && backend.QuickAddDismissed) {
+      Promise.resolve(backend.QuickAddDismissed()).catch((err) => console.warn('清除快速添加状态失败', err));
+    }
+    return;
+  }
+  openQuickAdd(payload && payload.word);
 });
 
 // ===== 提交答案 =====
@@ -381,9 +578,26 @@ btnDetail.addEventListener('click', () => {
   }
 });
 
+btnQuickAddSave.addEventListener('click', saveQuickAdd);
+btnQuickAddCancel.addEventListener('click', () => closeQuickAdd());
+btnQuickAddSpeak.addEventListener('click', () => speakWord(quickAddWord.value.trim()));
+quickAddCard.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && !e.isComposing && !quickAddSaving) {
+    e.preventDefault();
+    e.stopPropagation();
+    closeQuickAdd();
+    return;
+  }
+  const editing = e.target === quickAddWord || e.target === quickAddTranslation;
+  if (!editing || e.key !== 'Enter' || e.isComposing || e.keyCode === 229) return;
+  if (e.target === quickAddTranslation && e.shiftKey) return;
+  e.preventDefault();
+  saveQuickAdd();
+});
+
 // ===== 宠物点击：摸头互动 =====
 function doPetTapped() {
-  if (isQuizOpen()) return; // 答题中不被摸头打断
+  if (isQuizOpen() || isQuickAddOpen()) return; // 答题/快速添加中不被摸头打断
   showEmote('❤️', 1000);
   showSpeech('喵~', 1200);
   setPetState('happy');
@@ -434,4 +648,4 @@ setTimeout(reportPetRect, 1000);
 syncInteraction();
 initLive2D();
 
-console.log('PetVocab 桌宠前端已就绪');
+console.log('wordling 桌宠前端已就绪');

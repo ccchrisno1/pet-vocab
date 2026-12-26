@@ -1,4 +1,4 @@
-// ===== PetVocab 独立设置窗口逻辑 =====
+// ===== wordling 独立设置窗口逻辑 =====
 // 标签页：复习计划 / 单词库 / 软件设置 / 关于
 // 复习计划显示内置自动节奏和整体进度；单词库支持搜索、按掌握程度筛选、分页和重新学习。
 
@@ -22,6 +22,8 @@ const autoStartToggle   = document.getElementById('autoStartToggle');
 const doNotDisturbToggle= document.getElementById('doNotDisturbToggle');
 const doNotDisturbDescription = document.getElementById('doNotDisturbDescription');
 const appVersionText    = document.getElementById('appVersionText');
+const hotkeyList        = document.getElementById('hotkeyList');
+const btnResetHotkeys   = document.getElementById('btnResetHotkeys');
 
 const wordSearch        = document.getElementById('wordSearch');
 const masteryFilter     = document.getElementById('masteryFilter');
@@ -68,6 +70,10 @@ let lookupSeq = 0;
 let lookupTimer = null;
 let doNotDisturbGameDetected = false;
 let doNotDisturbSaving = false;
+let hotkeyConfigs = [];
+let capturingHotkeyAction = null;
+let hotkeySaving = false;
+let hotkeyStatusRefreshTimer = null;
 
 // ===== 通用工具 =====
 function errorText(err) {
@@ -199,7 +205,183 @@ async function refreshAppSettings() {
   }
   const version = (appSettings && appSettings.version) || '0.1.0';
   appVersionText.textContent = `当前版本 ${version}`;
+  hotkeyConfigs = Array.isArray(appSettings && appSettings.hotkeys) ? appSettings.hotkeys : [];
+  if (!capturingHotkeyAction) renderHotkeyList();
 }
+
+// ===== 全局快捷键 =====
+const HOTKEY_CODE_KEYS = (() => {
+  const keys = {};
+  for (let c = 65; c <= 90; c++) {
+    const letter = String.fromCharCode(c);
+    keys['Key' + letter] = letter;
+  }
+  for (let d = 0; d <= 9; d++) keys['Digit' + d] = String(d);
+  for (let i = 1; i <= 12; i++) keys['F' + i] = 'F' + i;
+  Object.assign(keys, {
+    Comma: ',', Period: '.', Slash: '/', Semicolon: ';', Quote: "'",
+    BracketLeft: '[', BracketRight: ']', Backslash: '\\', Minus: '-',
+    Equal: '=', Backquote: '`', Space: 'Space', Enter: 'Enter', Tab: 'Tab',
+    Backspace: 'Backspace', Delete: 'Delete', Insert: 'Insert', Home: 'Home',
+    End: 'End', PageUp: 'PageUp', PageDown: 'PageDown', ArrowUp: 'Up',
+    ArrowDown: 'Down', ArrowLeft: 'Left', ArrowRight: 'Right',
+  });
+  return keys;
+})();
+
+function hotkeyStatusInfo(item) {
+  if (!item || !item.accelerator) return { text: '未设置，不会触发', kind: 'is-empty' };
+  if (item.error) return { text: `未生效：${item.error}`, kind: 'is-error' };
+  if (item.registered) return { text: '已生效', kind: 'is-ok' };
+  return { text: '等待桌宠生效…', kind: 'is-pending' };
+}
+
+function renderHotkeyList() {
+  if (!hotkeyList) return;
+  hotkeyList.replaceChildren();
+  if (!hotkeyConfigs.length) {
+    hotkeyList.appendChild(makeEl('div', 'hotkey-empty', '暂无快捷键配置'));
+    return;
+  }
+  for (const item of hotkeyConfigs) {
+    const row = makeEl('div', 'hotkey-row');
+    row.dataset.action = item.action || '';
+
+    const text = makeEl('div', 'hotkey-row__text');
+    text.appendChild(makeEl('div', 'hotkey-row__label', item.label || '快捷键'));
+    if (item.description) text.appendChild(makeEl('div', 'hotkey-row__desc', item.description));
+
+    const capturing = capturingHotkeyAction === item.action;
+    const statusInfo = capturing
+      ? { text: '请按下新的组合键；按 Esc 取消，按 Backspace 清除。', kind: 'is-pending' }
+      : hotkeyStatusInfo(item);
+    text.appendChild(makeEl('div', 'hotkey-row__status ' + statusInfo.kind, statusInfo.text));
+    row.appendChild(text);
+
+    let keyText = item.accelerator || '未设置';
+    if (capturing) keyText = '请按下快捷键…';
+    const keyBtn = makeEl('button',
+      'hotkey-key' + (!item.accelerator ? ' is-empty' : '') + (capturing ? ' is-capturing' : ''),
+      keyText);
+    keyBtn.type = 'button';
+    keyBtn.disabled = hotkeySaving;
+    keyBtn.title = capturing ? '按下新的组合键' : '点击重新录制';
+    keyBtn.setAttribute('aria-label', capturing
+      ? `${item.label || '快捷键'}：请按下新的组合键`
+      : `${item.label || '快捷键'}：${item.accelerator || '未设置'}，点击重新录制`);
+    keyBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      startHotkeyCapture(item.action);
+    });
+    row.appendChild(keyBtn);
+    hotkeyList.appendChild(row);
+  }
+}
+
+function startHotkeyCapture(action) {
+  if (!backend || hotkeySaving || !action) return;
+  if (capturingHotkeyAction === action) return;
+  capturingHotkeyAction = action;
+  renderHotkeyList();
+}
+
+function acceleratorFromKeyEvent(e) {
+  const key = HOTKEY_CODE_KEYS[e.code];
+  if (!key) return '';
+  const modifiers = [];
+  if (e.ctrlKey) modifiers.push('Ctrl');
+  if (e.altKey) modifiers.push('Alt');
+  if (e.shiftKey) modifiers.push('Shift');
+  if (e.metaKey) modifiers.push('Win');
+  if (!modifiers.length) return '';
+  return `${modifiers.join('+')}+${key}`;
+}
+
+function scheduleHotkeyStatusRefresh() {
+  clearTimeout(hotkeyStatusRefreshTimer);
+  hotkeyStatusRefreshTimer = setTimeout(async () => {
+    hotkeyStatusRefreshTimer = null;
+    if (capturingHotkeyAction || hotkeySaving) return;
+    try {
+      await refreshAppSettings();
+    } catch (err) {
+      console.warn('刷新快捷键状态失败', err);
+    }
+  }, 900);
+}
+
+async function saveHotkey(action, accelerator) {
+  if (!backend) return;
+  hotkeySaving = true;
+  renderHotkeyList();
+  try {
+    await backend.SetHotkey(action, accelerator);
+    showSettingsToast(accelerator ? `已保存快捷键：${accelerator}` : '已清除该快捷键');
+    await refreshAppSettings();
+    scheduleHotkeyStatusRefresh();
+  } catch (err) {
+    console.warn('保存快捷键失败', err);
+    showSettingsToast('保存快捷键失败：' + errorText(err), 'error');
+  } finally {
+    hotkeySaving = false;
+    if (!capturingHotkeyAction) renderHotkeyList();
+  }
+}
+
+document.addEventListener('keydown', (e) => {
+  if (!capturingHotkeyAction) return;
+  e.preventDefault();
+  e.stopPropagation();
+  e.stopImmediatePropagation();
+
+  const action = capturingHotkeyAction;
+  const noModifiers = !e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey;
+  if (e.key === 'Escape' && noModifiers) {
+    capturingHotkeyAction = null;
+    renderHotkeyList();
+    return;
+  }
+  if (noModifiers && (e.key === 'Backspace' || e.key === 'Delete')) {
+    capturingHotkeyAction = null;
+    saveHotkey(action, '');
+    return;
+  }
+  if (['Control', 'Alt', 'Shift', 'Meta'].includes(e.key)) return;
+  const accelerator = acceleratorFromKeyEvent(e);
+  if (!accelerator) {
+    showSettingsToast('请至少按下一个修饰键（Ctrl / Alt / Shift / Win）和一个主键', 'error');
+    return;
+  }
+  capturingHotkeyAction = null;
+  saveHotkey(action, accelerator);
+}, true);
+
+document.addEventListener('mousedown', (e) => {
+  if (!capturingHotkeyAction) return;
+  if (e.target instanceof Element && e.target.closest('.hotkey-key')) return;
+  capturingHotkeyAction = null;
+  renderHotkeyList();
+});
+
+btnResetHotkeys.addEventListener('click', async () => {
+  if (!backend || hotkeySaving) return;
+  if (!window.confirm('确定将所有全局快捷键恢复为默认值吗？')) return;
+  capturingHotkeyAction = null;
+  hotkeySaving = true;
+  renderHotkeyList();
+  try {
+    await backend.ResetHotkeys();
+    showSettingsToast('已恢复默认快捷键');
+    await refreshAppSettings();
+    scheduleHotkeyStatusRefresh();
+  } catch (err) {
+    console.warn('恢复默认快捷键失败', err);
+    showSettingsToast('恢复默认快捷键失败：' + errorText(err), 'error');
+  } finally {
+    hotkeySaving = false;
+    if (!capturingHotkeyAction) renderHotkeyList();
+  }
+});
 
 function bindToggleSetting(toggle, {
   save, enabledToast, disabledToast, failureLabel,
@@ -812,7 +994,8 @@ settings.querySelectorAll('.tab').forEach((tab) => {
 // 软件设置页打开期间定时刷新游戏检测状态，让自动勿扰的作用和原因及时展示。
 setInterval(async () => {
   const activeTab = settings.querySelector('.tab.is-active');
-  if (!activeTab || activeTab.dataset.tab !== 'app' || doNotDisturbSaving) return;
+  if (!activeTab || activeTab.dataset.tab !== 'app' || doNotDisturbSaving ||
+      capturingHotkeyAction || hotkeySaving) return;
   try {
     await refreshAppSettings();
   } catch (err) {
@@ -832,4 +1015,4 @@ setInterval(async () => {
   }
 })();
 
-console.log('PetVocab 设置页前端已就绪');
+console.log('wordling 设置页前端已就绪');

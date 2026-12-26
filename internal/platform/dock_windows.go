@@ -36,12 +36,14 @@ func SetDoNotDisturb(hwnd uintptr, enabled bool) {
 	hitMu.Lock()
 	doNotDisturbEnabled = enabled
 	if enabled {
-		holdVisible = false
 		hoverHoldValid = false
 		hoverOutTicks = 0
 	}
+	// 用户主动打开的测验卡/快速添加卡片由前端关闭后调用 HidePetAfterQuiz 收起；
+	// 勿扰模式只阻止到点抽查和鼠标悬停滑出，不打断用户当前正在看的卡片。
+	hold := holdVisible
 	hitMu.Unlock()
-	if enabled && hwnd != 0 {
+	if enabled && hwnd != 0 && !hold {
 		retractSnapEdge(hwnd)
 	}
 }
@@ -329,6 +331,12 @@ func updateSnapHover(hwnd uintptr, cp point, overPet bool, dragging bool) {
 	if edge == edgeNone {
 		return
 	}
+	if !hidden && hold {
+		hitMu.Lock()
+		hoverOutTicks = 0
+		hitMu.Unlock()
+		return
+	}
 	if doNotDisturbActive {
 		if !hidden {
 			retractSnapEdge(hwnd)
@@ -339,12 +347,6 @@ func updateSnapHover(hwnd uintptr, cp point, overPet bool, dragging bool) {
 		if overPet {
 			revealSnapEdge(hwnd)
 		}
-		return
-	}
-	if hold {
-		hitMu.Lock()
-		hoverOutTicks = 0
-		hitMu.Unlock()
 		return
 	}
 	if valid && pointInRect(cp, hr) {
