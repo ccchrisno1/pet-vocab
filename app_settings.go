@@ -5,8 +5,6 @@ import (
 	"wordling/internal/platform"
 )
 
-const appVersion = "0.1.0"
-
 // AppSettings 是“软件设置”页需要的应用级设置。
 type AppSettings struct {
 	Version      string         `json:"version"`

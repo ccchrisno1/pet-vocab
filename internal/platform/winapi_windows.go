@@ -46,6 +46,7 @@ const (
 	wmNCHitTest     = 0x0084
 	wmSetCursor     = 0x0020
 	wmNCLButtonDown = 0x00A1
+	wmClose         = 0x0010
 
 	htCaption = 2
 	idcHand   = 32649
@@ -59,7 +60,6 @@ const (
 	monitorDefaultToNearest = 0x00000002
 	swRestore               = 9
 	swShow                  = 5
-	wmActivateWindow        = 0x8003
 )
 
 // Rect 矩形（坐标含义看上下文：客户区 or 屏幕）。
@@ -179,6 +179,16 @@ func ActivateWindowByTitle(title string) bool {
 	procShowWindow.Call(hwnd, swRestore)
 	forceForegroundWindow(hwnd)
 	return true
+}
+
+// CloseWindowByTitle 向指定标题的顶层窗口投递 WM_CLOSE，让它按正常流程退出。
+func CloseWindowByTitle(title string) bool {
+	hwnd := findWindowByTitle(title)
+	if hwnd == 0 {
+		return false
+	}
+	ok, _, _ := procPostMessageW.Call(hwnd, wmClose, 0, 0)
+	return ok != 0
 }
 
 // ActivateWindow 显示并激活指定窗口，让刚弹出的输入框能直接接收键盘输入。

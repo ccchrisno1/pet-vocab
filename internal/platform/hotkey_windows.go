@@ -12,7 +12,6 @@ import (
 
 const (
 	wmHotkey             = 0x0312
-	wmHotkeyUpdate       = 0x8002
 	modNoRepeat          = 0x4000
 	hotkeyRegisterFailed = syscall.Errno(1409)
 )

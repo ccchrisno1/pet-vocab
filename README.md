@@ -16,7 +16,8 @@
   同一个 exe 以两个进程运行：桌宠窗口 + 独立的标准设置窗口
 - **Go**：调度 / 记忆算法 / 判分 / 存储
 - **SQLite**（modernc.org/sqlite，纯 Go 无 CGO）：本地单词与记忆卡
-- **原生 HTML/CSS/JS**：透明置顶窗口 + 桌宠动画（可后续换 Live2D）
+- **Vue 3 + Vite**：桌宠窗口与设置窗口使用 Vue 单文件组件，Vite 负责多页面构建
+- **Live2D**：透明置顶窗口中的 Haru 桌宠
 
 ## 目录结构
 
@@ -30,6 +31,9 @@ wordling/
 ├── quick_add.go            # 剪贴板快速添加与卡片状态
 ├── settings_window.go      # 设置子进程、右键菜单与退出
 ├── pet_window.go           # 桌宠命中测试与宠物矩形桥接
+├── version.go              # 从 wails.json 读取当前版本号
+├── updater.go              # GitHub Release 检查、版本比较、下载与完整性校验
+├── updater_install_windows.go # 更新安装辅助进程与 NSIS 安装交接
 ├── paths.go                # 用户数据目录、数据库路径与旧库迁移
 ├── wails.json / go.mod
 ├── internal/
@@ -50,19 +54,23 @@ wordling/
 │       ├── dock_windows.go         # 吸附状态与滑出/缩回动画
 │       ├── menu_windows.go         # 原生右键菜单
 │       ├── hotkey_windows.go       # RegisterHotKey 全局快捷键注册与 WM_HOTKEY 派发
+│       ├── window_messages_windows.go # 桌宠窗口自定义消息 ID
 │       ├── process_windows.go      # 等待父进程退出
 │       └── menu.go                 # 菜单命令 id
 ├── frontend/
+│   ├── package.json        # Vue / Vite 依赖与构建脚本
+│   ├── vite.config.js      # 桌宠与设置双入口构建配置
 │   ├── index.html          # 桌宠窗口入口
-│   ├── pet.css             # 桌宠窗口：透明背景 + 动画 + 测验卡
-│   ├── pet.js              # 桌宠窗口逻辑：测验卡、快速添加、判分反馈
-│   ├── settings/
-│   │   ├── index.html      # 设置窗口入口
-│   │   ├── settings.css    # 设置窗口样式
-│   │   └── settings.js     # 设置窗口逻辑：自动计划总览、全局单词列表、快捷键配置、关于
-│   ├── live2d/Haru/        # Live2D 演示模型（官方 Haru 示例）
-│   ├── live2d/README.md    # 模型来源、许可与替换新模型的说明
-│   ├── vendor/live2d/      # PIXI.js + pixi-live2d-display + Cubism Core
+│   ├── settings/index.html # 设置窗口入口
+│   ├── public/
+│   │   ├── live2d/Haru/    # Live2D 演示模型（官方 Haru 示例）
+│   │   ├── live2d/README.md # 模型来源、许可与替换新模型的说明
+│   │   └── vendor/live2d/  # PIXI.js + pixi-live2d-display + Cubism Core
+│   ├── src/
+│   │   ├── pet/            # 桌宠窗口：App.vue、样式与入口（测验卡、快速添加、Live2D）
+│   │   ├── settings/       # 设置窗口：App.vue、组件、样式与入口
+│   │   └── shared/         # Wails 桥接、通用工具
+│   ├── dist/               # Vite 构建产物（自动生成，打包时嵌入 exe）
 │   └── wailsjs/            # Wails 自动生成的前端绑定
 └── sample_words.csv        # 示例词库（可导入）
 ```
@@ -76,15 +84,19 @@ go install github.com/wailsapp/wails/v2/cmd/wails@latest
 # 2. 拉依赖
 go mod tidy
 
-# 3. 开发热重载
+# 3. 开发热重载（首次会执行 frontend 里的 npm install）
 wails dev
 
-# 4. 打包成单文件 exe（Windows）
+# 4. 打包成单文件 exe（Windows，会自动构建 Vue 前端）
 wails build
 ```
 
-> 前端是原生静态文件，打包时直接由 Go embed 进 exe；`wails dev` 下由 Wails 提供开发服务与调试能力。
-> 桌宠使用 Live2D 演示模型 Haru；替换模型的方法见 `frontend/live2d/README.md`。
+> 前端使用 Vue 3 + Vite。`wails build` / `wails dev` 会自动执行 `frontend` 目录里的
+> `npm install` 和 `npm run build`，产物位于 `frontend/dist`，再由 Go embed 进 exe；
+> `wails dev` 使用 `vite build --watch` 持续重建前端并刷新窗口。
+> 如果只运行 `go test ./...`，需要先执行一次 `cd frontend && npm install && npm run build`。
+> 前端构建需要 Node.js 20.19+（当前使用 Vite 7）。
+> 桌宠使用 Live2D 演示模型 Haru；替换模型的方法见 `frontend/public/live2d/README.md`。
 
 ## 使用
 
@@ -137,7 +149,10 @@ wails build
      页面的「全局快捷键」模块列出所有快捷键：点击右侧快捷键后按下新的组合键即可重新录制
      （至少包含 Ctrl / Alt / Shift / Win 之一；Esc 取消，Backspace 清除）；也可以一键恢复默认值。
      桌宠在后台时，快捷键依然生效；注册失败（例如被其他程序占用）会在设置页显示原因。
-     主题和版本更新目前只提供入口和占位说明，暂未实现。
+     主题目前只提供入口和占位说明；版本更新会查询 GitHub 最新 Release，展示版本号、
+     更新说明和安装包大小，下载到 `%LOCALAPPDATA%\wordling\updates` 并校验文件大小与
+     SHA-256。点击“立即安装”后，桌宠和设置窗口会退出，随后由独立等待进程启动安装程序。
+     当前版本号统一从 `wails.json` 读取，避免应用内版本和安装包版本不一致。
    - **关于**：软件说明、艾宾浩斯遗忘曲线介绍和示意图，以及自动复习阶段列表。
 5. 升级时会自动删除旧版本的「日常高频词」「学术进阶词」两个默认词库（以及只属于它们的单词）；
    旧的复习计划配置会被内置自动计划替代。之前自定义词库里的单词现在统一显示在全局单词列表中。

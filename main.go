@@ -17,9 +17,9 @@ import (
 	"github.com/wailsapp/wails/v2/pkg/options/windows"
 )
 
-// 纯静态前端：直接嵌入整个 frontend 目录（无构建步骤）
+// Vue + Vite 前端的构建产物（frontend/dist）会被嵌入最终可执行文件。
 //
-//go:embed all:frontend
+//go:embed all:frontend/dist
 var frontendFS embed.FS
 
 // 同一个 exe 以两种模式运行：
@@ -50,9 +50,9 @@ func main() {
 	app.settingsOnly = settingsOnly
 	app.parentPID = parentPID
 
-	// embed 的根是模块根目录，需把 FS 根切到 frontend 下，
+	// embed 的根是模块根目录，需把 FS 根切到 frontend/dist 下，
 	// 让 Wails 能在 FS 根直接找到 index.html
-	assets, err := fs.Sub(frontendFS, "frontend")
+	assets, err := fs.Sub(frontendFS, "frontend/dist")
 	if err != nil {
 		logging.Fatalf("前端资源挂载失败: %v", err)
 	}

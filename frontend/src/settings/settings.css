@@ -553,6 +553,7 @@ body {
   cursor: pointer;
 }
 .modal__close:hover { background: #fdecea; color: #c0392b; }
+.modal__close:disabled { opacity: 0.45; cursor: not-allowed; }
 .modal__body { padding: 4px 18px 16px; }
 .modal__actions {
   display: flex;
@@ -560,24 +561,107 @@ body {
   gap: 8px;
   padding: 0 18px 16px;
 }
-/* ===== 软件设置 ===== */
-.app-settings { display: flex; flex-direction: column; gap: 12px; max-width: 680px; }
-.settings-card {
+.modal__dialog--update { width: min(560px, 100%); }
+.update-version-row {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 20px;
-  padding: 18px 20px;
+  gap: 16px;
+  padding: 14px 16px;
+  border: 1px solid #e7eef4;
+  border-radius: 10px;
+  background: #f8fbfe;
+}
+.update-version { flex: 1 1 0; display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+.update-version span { color: #8fa1b0; font-size: 11px; }
+.update-version strong { color: #2c3e50; font-size: 20px; font-weight: 700; line-height: 1.2; }
+.update-version--new strong { color: #2980b9; }
+.update-version__arrow { flex: none; color: #b0bec5; font-size: 20px; }
+.update-asset { margin-top: 12px; color: #66737f; font-size: 12px; word-break: break-all; }
+.update-integrity { margin-top: 4px; color: #8fa1b0; font-size: 11px; }
+.update-notes { margin-top: 14px; padding-top: 12px; border-top: 1px solid #eef2f5; }
+.update-notes__head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.update-notes__head h4 { margin: 0; color: #2c3e50; font-size: 13px; }
+.update-notes__body {
+  max-height: 190px;
+  margin-top: 9px;
+  padding: 10px 12px;
+  overflow: auto;
+  border: 1px solid #e7eef4;
+  border-radius: 8px;
+  background: #f8fafc;
+  color: #4d5a66;
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 1.65;
+  white-space: pre-wrap;
+  word-break: break-word;
+  user-select: text;
+}
+.update-progress { margin-top: 14px; }
+.update-progress__bar { height: 8px; overflow: hidden; border-radius: 999px; background: #eaf1f6; }
+.update-progress__bar span { display: block; height: 100%; border-radius: inherit; background: #5dade2; transition: width 0.15s ease; }
+.update-progress__text { margin-top: 7px; color: #66737f; font-size: 12px; }
+.update-ready {
+  margin-top: 14px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: #eef8f2;
+  color: #1e8e5a;
+  font-size: 12px;
+  line-height: 1.65;
+}
+.update-error {
+  margin-top: 12px;
+  padding: 9px 11px;
+  border-radius: 8px;
+  background: #fdecea;
+  color: #c0392b;
+  font-size: 12px;
+  line-height: 1.55;
+  word-break: break-word;
+  user-select: text;
+}
+/* ===== 软件设置 ===== */
+.tab-panel[data-panel="app"] { max-width: 760px; margin: 0 auto; }
+.app-settings {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  max-width: 680px;
+  margin: 0 auto;
+}
+.settings-section {
+  padding: 18px 20px 8px;
   border: 1px solid #e7eef4;
   border-radius: 12px;
   background: #fff;
 }
-.settings-card__text { min-width: 0; }
-.settings-card__text h3 { margin: 0 0 5px; font-size: 14px; font-weight: 700; color: #2c3e50; }
-.settings-card__text p { margin: 0; font-size: 12px; line-height: 1.6; color: #7f97aa; }
-.settings-card--disabled { background: #fbfdff; }
-.settings-card--disabled h3 { color: #66737f; }
-.settings-card--disabled .btn:disabled { opacity: 0.6; cursor: not-allowed; }
+.settings-section__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: 28px;
+  margin-bottom: 2px;
+}
+.settings-section__head .btn { flex: none; }
+.settings-section__title { margin: 0; color: #2c3e50; font-size: 14px; font-weight: 700; }
+.settings-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  min-height: 56px;
+  padding: 10px 0;
+}
+.settings-row__text { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.settings-row__label { color: #2c3e50; font-size: 13px; line-height: 1.5; }
+.settings-row__hint { color: #8fa1b0; font-size: 11px; line-height: 1.55; }
+.settings-row > .btn,
+.settings-row > .switch,
+.settings-row > .settings-status { flex: none; }
+.settings-row--disabled .settings-row__label { color: #66737f; }
+.settings-row--disabled .btn:disabled { opacity: 0.6; cursor: not-allowed; }
 .settings-status {
   flex: none;
   padding: 4px 10px;
@@ -587,36 +671,20 @@ body {
   color: #5b8fb6;
   font-size: 12px;
 }
-.app-settings__note { margin: 0; font-size: 11px; line-height: 1.6; color: #95a5a6; }
-.settings-card--hotkeys { display: block; padding: 18px 20px; }
-.hotkey-settings { display: flex; flex-direction: column; }
-.hotkey-settings__head {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 16px;
-  margin-bottom: 12px;
-}
-.hotkey-settings__head .btn { flex: none; }
 .hotkey-list {
   display: flex;
   flex-direction: column;
-  overflow: hidden;
-  border: 1px solid #e7eef4;
-  border-radius: 10px;
-  background: #fbfdff;
 }
 .hotkey-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
-  padding: 11px 13px;
-  border-bottom: 1px solid #eef2f5;
+  gap: 20px;
+  min-height: 50px;
+  padding: 10px 0;
 }
-.hotkey-row:last-child { border-bottom: none; }
 .hotkey-row__text { min-width: 0; }
-.hotkey-row__label { color: #2c3e50; font-size: 13px; font-weight: 600; }
+.hotkey-row__label { color: #2c3e50; font-size: 13px; line-height: 1.5; }
 .hotkey-row__desc { margin-top: 3px; color: #7f97aa; font-size: 11px; line-height: 1.5; }
 .hotkey-row__status { margin-top: 4px; color: #95a5a6; font-size: 11px; line-height: 1.4; }
 .hotkey-row__status.is-ok { color: #1e8e5a; }
@@ -648,7 +716,7 @@ body {
   color: #2478b3;
   box-shadow: 0 0 0 2px rgba(93, 173, 226, 0.16);
 }
-.hotkey-settings__hint { margin: 10px 0 0; color: #95a5a6; font-size: 11px; line-height: 1.6; }
+.settings-hint { margin: 2px 0 8px; color: #95a5a6; font-size: 11px; line-height: 1.6; }
 .hotkey-empty { padding: 18px; color: #95a5a6; font-size: 12px; text-align: center; }
 .switch { position: relative; flex: none; display: inline-block; width: 44px; height: 24px; cursor: pointer; }
 .switch input { position: absolute; width: 0; height: 0; opacity: 0; }

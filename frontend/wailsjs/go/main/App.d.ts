@@ -4,7 +4,13 @@ import {main} from '../models';
 import {storage} from '../models';
 import {scoring} from '../models';
 
+export function CancelUpdateDownload():Promise<void>;
+
+export function CheckForUpdate():Promise<main.UpdateInfo>;
+
 export function DeleteWord(arg1:string):Promise<void>;
+
+export function DownloadUpdate():Promise<void>;
 
 export function GetAppSettings():Promise<main.AppSettings>;
 
@@ -13,6 +19,8 @@ export function GetReviewOverview():Promise<main.ReviewOverview>;
 export function GetWordDetail(arg1:string):Promise<string>;
 
 export function ImportWords(arg1:string):Promise<number>;
+
+export function InstallUpdate():Promise<void>;
 
 export function ListWordsPage(arg1:string,arg2:string,arg3:number,arg4:number):Promise<storage.WordPage>;
 

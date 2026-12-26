@@ -14,7 +14,6 @@ const (
 	wsExToolWindow = 0x00000080
 
 	trayIconID          = 1
-	wmTrayCallback      = wmPetContextMenu + 1
 	wmTrayRButtonUp     = 0x0205
 	wmTrayLButtonDblClk = 0x0203
 

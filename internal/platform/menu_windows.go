@@ -18,14 +18,13 @@ var (
 )
 
 const (
-	mfString         = 0x00000000
-	tpmRightButton   = 0x0002
-	tpmReturnCmd     = 0x0100
-	wmNull           = 0x0000
-	wmPetContextMenu = 0x8001
-	mfGrayed         = 0x00000001
-	mfChecked        = 0x00000008
-	mfSeparator      = 0x00000800
+	mfString       = 0x00000000
+	tpmRightButton = 0x0002
+	tpmReturnCmd   = 0x0100
+	wmNull         = 0x0000
+	mfGrayed       = 0x00000001
+	mfChecked      = 0x00000008
+	mfSeparator    = 0x00000800
 )
 
 var (

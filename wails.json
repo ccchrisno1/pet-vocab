@@ -2,15 +2,16 @@
   "name": "wordling",
   "author": { "name": "Your Name", "email": "" },
   "description": "桌宠单词抽查 - 定时冒出来的Q版宠物帮你科学复习单词",
-  "version": "0.1.0",
+  "version": "0.2.2",
   "outputfilename": "wordling",
-  "frontend:install": "",
-  "frontend:build": "",
-  "frontend:dev:watcher": "",
+  "assetdir": "frontend/dist",
+  "frontend:install": "npm install",
+  "frontend:build": "npm run build",
+  "frontend:dev:watcher": "npm run watch",
   "info": {
     "companyName": "wordling",
     "productName": "wordling",
-    "productVersion": "0.1.0",
+    "productVersion": "0.2.2",
     "copyright": "Copyright © 2026",
     "comments": "桌面宠物单词抽查工具"
   }

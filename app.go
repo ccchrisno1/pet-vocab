@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"net/http"
 	"os"
 	"path/filepath"
 	"sync"
@@ -54,6 +55,20 @@ type App struct {
 	parentPID    int
 	settingsMu   sync.Mutex
 	settingsProc *os.Process
+
+	// 设置窗口内的版本更新状态。每个进程各自持有一份，不需要跨进程共享。
+	updateMu                 sync.Mutex
+	updateHTTPClientOverride *http.Client
+	updateAPIURL             string
+	updateDir                string
+	updateChecking           bool
+	updateDownloading        bool
+	updateInstalling         bool
+	updateInfo               UpdateInfo
+	updateInfoReady          bool
+	updateDownloadCancel     context.CancelFunc
+	updateDownloadedPath     string
+	updateDownloadedVersion  string
 }
 
 // NewApp 构造 App。
