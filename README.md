@@ -90,6 +90,9 @@ wails dev
 
 # 4. 打包成单文件 exe（Windows，会自动构建 Vue 前端）
 wails build
+
+# 5. 生成 NSIS 安装包（需先安装 NSIS，并确保 makensis 在 PATH 中）
+wails build -nsis
 ```
 
 > 前端使用 Vue 3 + Vite。`wails build` / `wails dev` 会自动执行 `frontend` 目录里的
@@ -101,6 +104,8 @@ wails build
 > 项目需要 Go 1.26.0（见 `go.mod`）。如果 `wails dev` 报
 > `compile: version "go1.25.5" does not match go tool version "go1.26.0"`，说明终端里设置了指向旧版 Go 的 `GOROOT`；
 > 完全重开终端/IDE，或先在当前 PowerShell 执行 `Remove-Item Env:GOROOT`，再运行即可。
+> `wails build -nsis` 需要系统已安装 NSIS（提供 `makensis` 命令），Wails 本身不包含 NSIS；可用
+> `winget install --id NSIS.NSIS --exact` 安装，安装后重开终端并用 `where.exe makensis` 确认。`wails dev` 不接受 `-nsis`。
 > 桌宠使用 Live2D 演示模型 Haru；替换模型的方法见 `frontend/public/live2d/README.md`。
 
 ## 使用
