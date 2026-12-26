@@ -98,6 +98,9 @@ wails build
 > 如果只运行 `go test ./...`，需要先执行一次 `cd frontend && npm install && npm run build`。
 > 前端构建需要 Node.js 20.19+（当前使用 Vite 7）。
 > Wails 构建会在 `frontend/wailsjs` 生成绑定文件，该目录已忽略；前端通过 `window.go` 直接调用后端。
+> 项目需要 Go 1.26.0（见 `go.mod`）。如果 `wails dev` 报
+> `compile: version "go1.25.5" does not match go tool version "go1.26.0"`，说明终端里设置了指向旧版 Go 的 `GOROOT`；
+> 完全重开终端/IDE，或先在当前 PowerShell 执行 `Remove-Item Env:GOROOT`，再运行即可。
 > 桌宠使用 Live2D 演示模型 Haru；替换模型的方法见 `frontend/public/live2d/README.md`。
 
 ## 使用
